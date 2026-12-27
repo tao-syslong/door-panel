@@ -4,6 +4,8 @@
   const STORAGE_KEY = 'doorPanel.v1';
   const WEATHER_TTL_MS = 15 * 60 * 1000;
   const WEATHER_TIP_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  const WEATHER_NOWCAST_MAX_AGE_MS = 60 * 60 * 1000;
+  const AIR_QUALITY_TTL_MS = 30 * 60 * 1000;
   const CAMERA_PLAY_TIMEOUT_MS = 6000;
   const CAMERA_ANALYSIS_INTERVAL_MS = 250;
   const MOTION_IGNORE_AFTER_SLEEP_MS = 4000;
@@ -59,6 +61,7 @@
     weatherDesc: $('weatherDesc'),
     weatherPlace: $('weatherPlace'),
     weatherMeta: $('weatherMeta'),
+    weatherExtra: $('weatherExtra'),
     weatherSetupBtn: $('weatherSetupBtn'),
     checklist: $('checklist'),
     noteText: $('noteText'),
@@ -68,6 +71,7 @@
     autoReminderSub: $('autoReminderSub'),
     hintText: $('hintText'),
     sleepOverlay: $('sleepOverlay'),
+    screen: $('screen'),
     onboarding: $('onboarding'),
     onboardingTitle: $('onboardingTitle'),
     onboardingLead: $('onboardingLead'),
@@ -88,6 +92,7 @@
     sleepEnabledInput: $('sleepEnabledInput'),
     sleepAfterInput: $('sleepAfterInput'),
     autoResetInput: $('autoResetInput'),
+    burnInProtectionInput: $('burnInProtectionInput'),
     checklistInput: $('checklistInput'),
     noteInput: $('noteInput'),
     autoSpeakInput: $('autoSpeakInput'),
@@ -105,6 +110,7 @@
     voiceVolumeInput: $('voiceVolumeInput'),
     testVoiceBtn: $('testVoiceBtn'),
     cameraStatusText: $('cameraStatusText'),
+    cameraHealthText: $('cameraHealthText'),
     cameraPreviewCanvas: $('cameraPreviewCanvas'),
     cameraPreviewEmpty: $('cameraPreviewEmpty'),
     cameraDetection: $('cameraDetection'),
@@ -129,6 +135,7 @@
       geoPrompted: false,
       location: null,
       weatherCache: null,
+      airQualityCache: null,
       checklist: DEFAULT_CHECKLIST.slice(),
       checked: [],
       note: '',
@@ -138,6 +145,7 @@
       sleepEnabled: true,
       sleepAfterSec: 45,
       autoResetDaily: true,
+      burnInProtection: true,
       autoSpeakEnabled: true,
       autoSpeakWindowEnabled: true,
       weekdaysOnly: false,
@@ -186,6 +194,7 @@
     s.cameraEnabled = s.cameraEnabled !== false;
     s.sleepEnabled = s.sleepEnabled !== false;
     s.autoResetDaily = s.autoResetDaily !== false;
+    s.burnInProtection = s.burnInProtection !== false;
     s.autoSpeakEnabled = !!s.autoSpeakEnabled;
 
     // v1 had an opt-in, time-window based auto announcement. v2 turned the
@@ -261,6 +270,18 @@
       s.weatherCache.fetchedAt = Number(s.weatherCache.fetchedAt);
     }
 
+    if (
+      !s.airQualityCache ||
+      typeof s.airQualityCache !== 'object' ||
+      !Number.isFinite(Number(s.airQualityCache.fetchedAt)) ||
+      !s.airQualityCache.data ||
+      typeof s.airQualityCache.data !== 'object'
+    ) {
+      s.airQualityCache = null;
+    } else {
+      s.airQualityCache.fetchedAt = Number(s.airQualityCache.fetchedAt);
+    }
+
     return s;
   }
 
@@ -305,6 +326,9 @@
   let weatherFetchKey = '';
   let weatherRequestSeq = 0;
   let weatherTimer = 0;
+  let airQualityFetching = false;
+  let airQualityFetchKey = '';
+  let airQualityRequestSeq = 0;
 
   let cameraStream = null;
   let cameraActive = false;
@@ -314,9 +338,18 @@
   let cameraSession = 0;
   let cameraStartTimer = 0;
   let cameraPreviewContext = null;
+  let cameraWatchdogTimer = 0;
+  let lastCameraFrameAt = 0;
+  let cameraRecoveryCount = 0;
+  let cameraRecoveryWindowStart = 0;
+  let lastCameraRecoveryAt = 0;
+  let cameraHealthState = 'idle';
+  let cameraLastError = '';
   let motionTimer = 0;
   let motionContext = null;
   let motionPrev = null;
+  let burnInTimer = 0;
+  let burnInIndex = 0;
 
   let voices = [];
   let speechUnlocked = false;
@@ -484,6 +517,20 @@
   // Weather
   // ---------------------------------------------------------------------------
 
+  function apiTimeToTimestamp(localIso, utcOffsetSeconds) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(localIso || ''));
+    if (!match) return null;
+    const utc = Date.UTC(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5])
+    );
+    const offset = Number.isFinite(Number(utcOffsetSeconds)) ? Number(utcOffsetSeconds) : 0;
+    return utc - offset * 1000;
+  }
+
   function compressWeather(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const current = raw.current || {};
@@ -494,6 +541,28 @@
     const firstNumber = (value) => (
       Array.isArray(value) && value.length ? toNumber(value[0]) : null
     );
+    const firstString = (value) => (
+      Array.isArray(value) && value.length && typeof value[0] === 'string'
+        ? value[0]
+        : null
+    );
+
+    const utcOffsetSeconds = Number(raw.utc_offset_seconds);
+    const minutelyRaw = raw.minutely_15 || {};
+    const minutelyTimes = Array.isArray(minutelyRaw.time) ? minutelyRaw.time : [];
+    const minutelyPrecip = Array.isArray(minutelyRaw.precipitation)
+      ? minutelyRaw.precipitation
+      : [];
+    const now = Date.now();
+    const minutely15 = [];
+    for (let i = 0; i < minutelyTimes.length; i += 1) {
+      const time = apiTimeToTimestamp(minutelyTimes[i], utcOffsetSeconds);
+      const precipitation = toNumber(minutelyPrecip[i]);
+      if (time == null || precipitation == null) continue;
+      if (time < now - 15 * 60 * 1000) continue;
+      if (time > now + 6 * 60 * 60 * 1000) break;
+      minutely15.push({ t: time, p: precipitation });
+    }
 
     return {
       current: {
@@ -506,8 +575,115 @@
         code: firstNumber(daily.weather_code),
         max: firstNumber(daily.temperature_2m_max),
         min: firstNumber(daily.temperature_2m_min),
-        precipitationProbability: firstNumber(daily.precipitation_probability_max)
-      }
+        precipitationProbability: firstNumber(daily.precipitation_probability_max),
+        sunrise: firstString(daily.sunrise),
+        sunset: firstString(daily.sunset),
+        uvIndexMax: firstNumber(daily.uv_index_max)
+      },
+      minutely15
+    };
+  }
+
+  function compressAirQuality(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const current = raw.current || {};
+    const toNumber = (value) => (
+      typeof value === 'number' && Number.isFinite(value) ? value : null
+    );
+    const usAqi = toNumber(current.us_aqi);
+    const pm25 = toNumber(current.pm2_5);
+    const uvIndex = toNumber(current.uv_index);
+    if (usAqi == null && pm25 == null && uvIndex == null) return null;
+    return { usAqi, pm25, uvIndex };
+  }
+
+  function formatIsoClock(value) {
+    const match = /T(\d{2}:\d{2})/.exec(String(value || ''));
+    return match ? match[1] : '';
+  }
+
+  function getSunTimes({ freshOnly = false } = {}) {
+    const cache = settings.weatherCache;
+    if (!cache || !cache.data) return null;
+    if (freshOnly && Date.now() - cache.fetchedAt > WEATHER_TIP_MAX_AGE_MS) return null;
+    const daily = cache.data.daily || {};
+    const sunrise = formatIsoClock(daily.sunrise);
+    const sunset = formatIsoClock(daily.sunset);
+    if (!sunrise && !sunset) return null;
+    return { sunrise, sunset };
+  }
+
+  function getAirQuality({ freshOnly = false } = {}) {
+    const cache = settings.airQualityCache;
+    if (!cache || !cache.data) return null;
+    if (freshOnly && Date.now() - cache.fetchedAt > WEATHER_TIP_MAX_AGE_MS) return null;
+    const data = cache.data;
+    const usAqi = typeof data.usAqi === 'number' && Number.isFinite(data.usAqi)
+      ? data.usAqi
+      : null;
+    const pm25 = typeof data.pm25 === 'number' && Number.isFinite(data.pm25)
+      ? data.pm25
+      : null;
+    const uvIndex = typeof data.uvIndex === 'number' && Number.isFinite(data.uvIndex)
+      ? data.uvIndex
+      : null;
+    let label = '';
+    if (usAqi != null) {
+      if (usAqi <= 50) label = '优';
+      else if (usAqi <= 100) label = '良';
+      else if (usAqi <= 150) label = '轻度污染';
+      else if (usAqi <= 200) label = '中度污染';
+      else if (usAqi <= 300) label = '重度污染';
+      else label = '严重污染';
+    }
+    return { usAqi, pm25, label, uvIndex };
+  }
+
+  function getUvInfo({ freshOnly = false } = {}) {
+    const cache = settings.weatherCache;
+    if (!cache || !cache.data) return null;
+    if (freshOnly && Date.now() - cache.fetchedAt > WEATHER_TIP_MAX_AGE_MS) return null;
+    const daily = cache.data.daily || {};
+    if (typeof daily.uvIndexMax !== 'number' || !Number.isFinite(daily.uvIndexMax)) return null;
+    const value = Math.round(daily.uvIndexMax * 10) / 10;
+    let label = '低';
+    if (daily.uvIndexMax >= 11) label = '极高';
+    else if (daily.uvIndexMax >= 8) label = '很高';
+    else if (daily.uvIndexMax >= 6) label = '高';
+    else if (daily.uvIndexMax >= 3) label = '中';
+    return { value, label };
+  }
+
+  function getRainNowcast() {
+    const cache = settings.weatherCache;
+    if (!cache || !cache.data) return null;
+    if (Date.now() - cache.fetchedAt > WEATHER_NOWCAST_MAX_AGE_MS) return null;
+    const current = cache.data.current || {};
+    const info = weatherInfo(current.code, current.isDay);
+    if (info.snow) {
+      return { nowSnowing: true, nowRaining: false, rainSoon: false, short: '正在下雪', voice: '现在正在下雪。' };
+    }
+    if (info.rain) {
+      return { nowSnowing: false, nowRaining: true, rainSoon: false, short: '正在下雨', voice: '现在正在下雨。' };
+    }
+
+    const entries = Array.isArray(cache.data.minutely15) ? cache.data.minutely15 : [];
+    if (!entries.length) return null;
+    const now = Date.now();
+    const horizon = now + 60 * 60 * 1000;
+    const future = entries.filter((entry) => entry && entry.t >= now && entry.t <= horizon);
+    if (!future.length) return null;
+    const rainEntry = future.find((entry) => entry.p >= 0.05);
+    if (!rainEntry) {
+      return { nowSnowing: false, nowRaining: false, rainSoon: false, short: '1小时内无雨', voice: '未来一小时没有雨。' };
+    }
+    const minutes = Math.max(5, Math.ceil((rainEntry.t - now) / 60000 / 5) * 5);
+    return {
+      nowSnowing: false,
+      nowRaining: false,
+      rainSoon: true,
+      short: `约${minutes}分钟后有雨`,
+      voice: `大约 ${minutes} 分钟后可能开始下雨。`
     };
   }
 
@@ -521,6 +697,8 @@
       els.weatherDesc.textContent = '设置城市以显示天气';
       els.weatherPlace.textContent = '';
       els.weatherMeta.replaceChildren();
+      els.weatherExtra.hidden = true;
+      els.weatherExtra.replaceChildren();
       els.weatherSetupBtn.hidden = false;
       return;
     }
@@ -533,6 +711,8 @@
       els.weatherTemp.textContent = '';
       els.weatherDesc.textContent = weatherState === 'error' ? '天气暂不可用' : '正在获取天气…';
       els.weatherMeta.replaceChildren();
+      els.weatherExtra.hidden = true;
+      els.weatherExtra.replaceChildren();
       if (weatherState === 'error') {
         const hint = document.createElement('span');
         hint.className = 'weather-meta-item';
@@ -554,8 +734,15 @@
     let description = info.label;
     if (current.apparent != null) description += ` · 体感 ${Math.round(current.apparent)}°`;
     els.weatherDesc.textContent = description;
-    let placeText = weatherState === 'error' ? `${location.name} · 离线` : location.name;
-    if (cache.fetchedAt) placeText += ` · 更新 ${formatShortTime(cache.fetchedAt)}`;
+    let placeText = location.name;
+    if (weatherState === 'error') placeText += ' · 离线';
+    const sunTimes = getSunTimes();
+    if (sunTimes && (sunTimes.sunrise || sunTimes.sunset)) {
+      if (sunTimes.sunrise) placeText += ` · 日出 ${sunTimes.sunrise}`;
+      if (sunTimes.sunset) placeText += ` · 日落 ${sunTimes.sunset}`;
+    } else if (cache.fetchedAt) {
+      placeText += ` · 更新 ${formatShortTime(cache.fetchedAt)}`;
+    }
     els.weatherPlace.textContent = placeText;
 
     const metaItems = [];
@@ -586,6 +773,41 @@
     }
 
     els.weatherMeta.replaceChildren(...metaNodes);
+
+    const extraNodes = [];
+    const nowcast = getRainNowcast();
+    if (nowcast) {
+      const span = document.createElement('span');
+      span.className = `weather-extra-item${nowcast.rainSoon || nowcast.nowRaining || nowcast.nowSnowing ? ' weather-extra-rain' : ''}`;
+      span.textContent = nowcast.short;
+      extraNodes.push(span);
+    }
+    const air = getAirQuality({ freshOnly: true });
+    if (air) {
+      const airText = air.usAqi != null
+        ? `空气 ${Math.round(air.usAqi)} ${air.label}`
+        : (air.pm25 != null ? `PM2.5 ${Math.round(air.pm25)}` : '');
+      if (airText) {
+        const span = document.createElement('span');
+        span.className = 'weather-extra-item';
+        span.textContent = airText;
+        extraNodes.push(span);
+      }
+    }
+    const uv = getUvInfo();
+    if (uv) {
+      const span = document.createElement('span');
+      span.className = 'weather-extra-item';
+      span.textContent = `UV ${uv.value} ${uv.label}`;
+      extraNodes.push(span);
+    }
+    if (extraNodes.length) {
+      els.weatherExtra.replaceChildren(...extraNodes);
+      els.weatherExtra.hidden = false;
+    } else {
+      els.weatherExtra.replaceChildren();
+      els.weatherExtra.hidden = true;
+    }
   }
 
   function getWeatherAdvice({ freshOnly = false } = {}) {
@@ -648,7 +870,9 @@
       extraVoice = '早晚温差大，注意增减衣物。';
     }
 
-    const rainNeed = info.rain || dailyInfo.rain || (precipitation != null && precipitation >= 40);
+    const nowcast = getRainNowcast();
+    const rainNeed = info.rain || dailyInfo.rain || (precipitation != null && precipitation >= 40) ||
+      (nowcast && (nowcast.nowRaining || nowcast.rainSoon));
     const heavyRainCodes = [65, 67, 82, 95, 96, 99];
     const heavyRain = (precipitation != null && precipitation >= 70) ||
       heavyRainCodes.includes(Number(current.code)) ||
@@ -709,6 +933,7 @@
     if (!force && cache && Date.now() - cache.fetchedAt < WEATHER_TTL_MS) {
       weatherState = 'ready';
       renderWeather();
+      fetchAirQuality();
       return;
     }
 
@@ -730,10 +955,11 @@
     );
     url.searchParams.set(
       'daily',
-      'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+      'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max'
     );
+    url.searchParams.set('minutely_15', 'precipitation');
     url.searchParams.set('timezone', 'auto');
-    url.searchParams.set('forecast_days', '1');
+    url.searchParams.set('forecast_days', '2');
 
     try {
       const raw = await fetchJson(url.toString(), 15000);
@@ -744,6 +970,7 @@
       weatherState = 'ready';
       saveSettings();
       renderWeather();
+      fetchAirQuality();
     } catch (err) {
       if (requestSeq !== weatherRequestSeq) return;
       weatherState = 'error';
@@ -753,6 +980,42 @@
       if (requestSeq === weatherRequestSeq) {
         weatherFetching = false;
         weatherFetchKey = '';
+      }
+    }
+  }
+
+  async function fetchAirQuality(force = false) {
+    if (!settings.location) return;
+    const cache = settings.airQualityCache;
+    if (!force && cache && Date.now() - cache.fetchedAt < AIR_QUALITY_TTL_MS) return;
+
+    const key = `${settings.location.lat},${settings.location.lon}`;
+    if (airQualityFetching && airQualityFetchKey === key) return;
+
+    airQualityFetching = true;
+    airQualityFetchKey = key;
+    const requestSeq = ++airQualityRequestSeq;
+
+    const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+    url.searchParams.set('latitude', String(settings.location.lat));
+    url.searchParams.set('longitude', String(settings.location.lon));
+    url.searchParams.set('current', 'us_aqi,pm2_5,uv_index');
+    url.searchParams.set('timezone', 'auto');
+
+    try {
+      const raw = await fetchJson(url.toString(), 10000);
+      if (requestSeq !== airQualityRequestSeq) return;
+      const compressed = compressAirQuality(raw);
+      if (!compressed) throw new Error('Invalid air quality response');
+      settings.airQualityCache = { fetchedAt: Date.now(), data: compressed };
+      saveSettings();
+      renderWeather();
+    } catch (err) {
+      // Air quality is supplementary; keep the previous cache.
+    } finally {
+      if (requestSeq === airQualityRequestSeq) {
+        airQualityFetching = false;
+        airQualityFetchKey = '';
       }
     }
   }
@@ -768,7 +1031,13 @@
       name: name || '当前位置'
     };
     settings.weatherCache = null;
+    settings.airQualityCache = null;
     weatherRequestSeq++;
+    airQualityRequestSeq++;
+    weatherFetching = false;
+    weatherFetchKey = '';
+    airQualityFetching = false;
+    airQualityFetchKey = '';
     weatherState = 'idle';
     saveSettings();
     renderWeather();
@@ -857,6 +1126,31 @@
       if (advice.clothingVoice) parts.push(advice.clothingVoice);
       if (advice.extraVoice) parts.push(advice.extraVoice);
       if (advice.rainGearVoice) parts.push(advice.rainGearVoice);
+    }
+
+    const nowcast = getRainNowcast();
+    if (nowcast && (nowcast.nowRaining || nowcast.rainSoon || nowcast.nowSnowing)) {
+      parts.push(nowcast.voice);
+    }
+    const air = getAirQuality({ freshOnly: true });
+    const uvInfo = getUvInfo({ freshOnly: true });
+    let uvValue = air && air.uvIndex != null ? air.uvIndex : null;
+    if (uvValue == null && uvInfo) {
+      const cache = settings.weatherCache;
+      const current = cache && cache.data ? cache.data.current || {} : {};
+      if (current.isDay) uvValue = uvInfo.value;
+    }
+    if (uvValue != null) {
+      if (uvValue >= 6) parts.push('紫外线强，注意防晒。');
+      else if (uvValue >= 3) parts.push('紫外线中等，出门可以防晒。');
+    }
+    if (air && air.usAqi != null) {
+      if (air.usAqi >= 151) parts.push('空气较差，建议戴口罩。');
+      else if (air.usAqi >= 101) parts.push('空气有点差，建议戴口罩。');
+    }
+    const sunTimes = getSunTimes({ freshOnly: true });
+    if (sunTimes && sunTimes.sunset) {
+      parts.push(`今天日落 ${sunTimes.sunset}。`);
     }
 
     const note = settings.note.trim();
@@ -1013,6 +1307,125 @@
     els.cameraStatusText.classList.toggle('camera-status-ok', cameraStatus === 'active');
   }
 
+  function updateCameraHealthText() {
+    if (!els.cameraHealthText) return;
+    let text = '健康检查：未运行';
+    let className = 'small muted';
+
+    if (!settings.cameraEnabled) {
+      text = '健康检查：感应已关闭';
+    } else if (cameraHealthState === 'failed') {
+      text = `健康检查：自动恢复失败（已尝试 ${cameraRecoveryCount} 次）`;
+      className = 'small camera-health-warn';
+    } else if (cameraHealthState === 'recovering' && !cameraActive) {
+      text = '健康检查：画面中断，正在自动重启…';
+      className = 'small camera-health-warn';
+    } else if (cameraStatus === 'starting' || cameraHealthState === 'starting') {
+      text = '健康检查：摄像头启动中…';
+    } else if (cameraActive) {
+      text = `健康检查：画面正常 · 自动恢复 ${cameraRecoveryCount} 次`;
+      className = 'small camera-health-ok';
+    } else if (cameraStatus === 'denied' || cameraStatus === 'error' || cameraStatus === 'unsupported') {
+      text = `健康检查：异常${cameraLastError ? ` · ${cameraLastError}` : ''}`;
+      className = 'small camera-health-warn';
+    } else if (cameraStatus === 'disabled') {
+      text = '健康检查：感应已关闭';
+    } else if (cameraStatus === 'idle') {
+      text = '健康检查：已停止';
+    }
+
+    els.cameraHealthText.textContent = text;
+    els.cameraHealthText.className = className;
+  }
+
+  function recoverCamera(now = Date.now()) {
+    if (!started || !settings.cameraEnabled || !cameraActive) return;
+    if (now - lastCameraRecoveryAt < 15000) return;
+
+    if (!cameraRecoveryWindowStart || now - cameraRecoveryWindowStart > 15 * 60 * 1000) {
+      cameraRecoveryWindowStart = now;
+      cameraRecoveryCount = 0;
+    }
+
+    if (cameraRecoveryCount >= 3) {
+      if (cameraHealthState !== 'failed') {
+        cameraHealthState = 'failed';
+        cameraLastError = '自动恢复失败';
+        stopCamera();
+        setCameraStatus('error');
+        updateCameraHealthText();
+        showToast('摄像头画面多次中断，自动恢复已暂停；请点“重新启动摄像头”。', 7000);
+      }
+      return;
+    }
+
+    cameraRecoveryCount += 1;
+    lastCameraRecoveryAt = now;
+    cameraHealthState = 'recovering';
+    updateCameraHealthText();
+    showToast('摄像头画面中断，正在自动恢复…', 3600);
+    restartCamera();
+  }
+
+  function checkCameraHealth() {
+    if (!started || !settings.cameraEnabled) return;
+    if (document.visibilityState !== 'visible') return;
+    if (!cameraActive || !cameraStream) {
+      updateCameraHealthText();
+      return;
+    }
+
+    const now = Date.now();
+    const videoBad = !els.camera || els.camera.paused || els.camera.readyState < 2;
+    const framesStale = lastCameraFrameAt > 0 && now - lastCameraFrameAt > 8000;
+    if (!videoBad && !framesStale) {
+      cameraHealthState = 'ok';
+      updateCameraHealthText();
+      return;
+    }
+    recoverCamera(now);
+  }
+
+  function startCameraWatchdog() {
+    if (cameraWatchdogTimer) return;
+    cameraWatchdogTimer = setInterval(checkCameraHealth, 3000);
+  }
+
+  function applyBurnInShift() {
+    if (!els.screen) return;
+    if (!settings.burnInProtection) {
+      els.screen.style.setProperty('--burn-x', '0px');
+      els.screen.style.setProperty('--burn-y', '0px');
+      return;
+    }
+    const offsets = [
+      [0, 0],
+      [1, 1],
+      [2, -1],
+      [-1, 2],
+      [-2, 0],
+      [0, -2]
+    ];
+    const offset = offsets[burnInIndex % offsets.length];
+    burnInIndex += 1;
+    els.screen.style.setProperty('--burn-x', `${offset[0]}px`);
+    els.screen.style.setProperty('--burn-y', `${offset[1]}px`);
+  }
+
+  function startBurnInProtection() {
+    if (burnInTimer) return;
+    burnInTimer = setInterval(applyBurnInShift, 180000);
+  }
+
+  function manualRestartCamera() {
+    cameraRecoveryCount = 0;
+    cameraRecoveryWindowStart = 0;
+    lastCameraRecoveryAt = 0;
+    cameraHealthState = 'idle';
+    cameraLastError = '';
+    restartCamera();
+  }
+
   function updateCameraTestUI() {
     if (!els.cameraDetection) return;
 
@@ -1150,6 +1563,7 @@
   function setCameraStatus(state) {
     cameraStatus = state;
     updateCameraStatusText();
+    updateCameraHealthText();
     updateHint();
     updateAutoReminderUI();
     updateCameraTestUI();
@@ -1158,11 +1572,14 @@
   function handleCameraError(err) {
     clearTimeout(cameraStartTimer);
     cameraStartTimer = 0;
+    cameraHealthState = 'error';
+    cameraLastError = '启动失败';
     const name = err && err.name ? err.name : '';
     let message = '摄像头启动失败';
 
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       cameraBlocked = true;
+      cameraLastError = '权限被拒绝';
       setCameraStatus('denied');
       if (isStandalonePwa()) {
         message = '摄像头权限被拒绝。主屏幕 App 的权限和 Safari 是分开的：请到 iPhone“设置”里找到这个主屏幕 App，打开“相机”；找不到条目时，先删除主屏幕图标再重新添加，然后启动并允许摄像头。';
@@ -1170,20 +1587,25 @@
         message = '摄像头权限被拒绝。请到 Safari 的网站设置里允许摄像头，或到“设置→Safari→高级→网站数据”删除本站点后重开。';
       }
     } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      cameraLastError = '未找到摄像头';
       setCameraStatus('error');
       message = '没有找到可用的摄像头。';
     } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+      cameraLastError = '摄像头读取失败';
       setCameraStatus('error');
       message = '摄像头无法读取，可能被其他 App 占用。关掉其他使用摄像头的 App 后再试。';
     } else if (name === 'SecurityError') {
       cameraBlocked = true;
+      cameraLastError = '需要 HTTPS';
       setCameraStatus('error');
       message = '摄像头只能在 HTTPS 页面上使用。请确认你是通过 https 地址打开面板的。';
     } else {
-      setCameraStatus('error');
       if (err && err.message) message += `：${err.message}`;
+      if (/画面没有开始播放/.test(message)) cameraLastError = '画面未开始播放';
+      setCameraStatus('error');
     }
 
+    updateCameraHealthText();
     showToast(message, 8000);
   }
 
@@ -1191,6 +1613,7 @@
     cameraSession++;
     cameraStarting = false;
     cameraActive = false;
+    lastCameraFrameAt = 0;
     motionPrev = null;
     clearTimeout(cameraStartTimer);
     cameraStartTimer = 0;
@@ -1266,12 +1689,17 @@
 
     const session = ++cameraSession;
     cameraStarting = true;
+    cameraHealthState = 'starting';
+    cameraLastError = '';
+    lastCameraFrameAt = 0;
     setCameraStatus('starting');
 
     clearTimeout(cameraStartTimer);
     cameraStartTimer = setTimeout(() => {
       if (cameraStatus !== 'starting') return;
       cameraStartTimer = 0;
+      cameraHealthState = 'error';
+      cameraLastError = '启动超时';
       stopCamera();
       setCameraStatus('error');
       showToast('摄像头启动超时。请点“重新启动摄像头”；如果系统询问请点允许，若没有弹窗请检查主屏幕 App 的相机权限。', 8000);
@@ -1372,11 +1800,15 @@
     cameraStarting = false;
     cameraActive = true;
     cameraBlocked = false;
+    cameraHealthState = 'ok';
+    cameraLastError = '';
+    lastCameraFrameAt = Date.now();
     motionPrev = null;
     stream.getVideoTracks().forEach((track) => {
       track.addEventListener('ended', onCameraTrackEnded);
     });
     setCameraStatus('active');
+    updateCameraHealthText();
     showToast('摄像头启动成功', 2600);
   }
 
@@ -1426,6 +1858,7 @@
       return;
     }
 
+    lastCameraFrameAt = Date.now();
     drawCameraPreview();
 
     let pixels;
@@ -1597,6 +2030,7 @@
     els.sleepEnabledInput.checked = settings.sleepEnabled;
     els.sleepAfterInput.value = String(settings.sleepAfterSec);
     els.autoResetInput.checked = settings.autoResetDaily;
+    els.burnInProtectionInput.checked = settings.burnInProtection;
 
     els.checklistInput.value = settings.checklist.join('\n');
     els.noteInput.value = settings.note;
@@ -1634,6 +2068,7 @@
     settings.sleepEnabled = els.sleepEnabledInput.checked;
     settings.sleepAfterSec = clampNumber(els.sleepAfterInput.value, 15, 900, settings.sleepAfterSec);
     settings.autoResetDaily = els.autoResetInput.checked;
+    settings.burnInProtection = els.burnInProtectionInput.checked;
 
     settings.autoSpeakEnabled = els.autoSpeakInput.checked;
     settings.autoSpeakWindowEnabled = els.autoSpeakWindowEnabledInput.checked;
@@ -1721,8 +2156,11 @@
   function resetAllSettings() {
     settings = normalizeSettings(Object.assign(defaultSettings(), { onboarded: true }));
     weatherRequestSeq++;
+    airQualityRequestSeq++;
     weatherFetching = false;
     weatherFetchKey = '';
+    airQualityFetching = false;
+    airQualityFetchKey = '';
     weatherState = 'idle';
     saveSettings();
     cameraBlocked = false;
@@ -1990,6 +2428,11 @@
       syncFormToSettings();
       saveSettings();
     });
+    els.burnInProtectionInput.addEventListener('change', () => {
+      syncFormToSettings();
+      saveSettings();
+      applyBurnInShift();
+    });
     els.checklistInput.addEventListener('input', () => {
       syncFormToSettings();
       saveSettings();
@@ -2032,7 +2475,7 @@
       speakReminder();
     });
     els.simulatePersonBtn.addEventListener('click', simulatePersonApproach);
-    els.restartCameraBtn.addEventListener('click', restartCamera);
+    els.restartCameraBtn.addEventListener('click', manualRestartCamera);
     els.resetChecksBtn.addEventListener('click', () => {
       settings.checked = [];
       saveSettings();
@@ -2075,6 +2518,8 @@
 
   function boot() {
     bindEvents();
+    startCameraWatchdog();
+    startBurnInProtection();
 
     refreshVoices();
     updateClock();

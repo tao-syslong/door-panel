@@ -18,7 +18,7 @@
 </head>
 <body>
   <div id="app" class="app">
-    <main class="screen">
+    <main class="screen" id="screen">
       <header class="topbar">
         <div class="date" id="dateText">—</div>
         <button class="icon-btn" id="settingsBtn" type="button" aria-label="打开设置">
@@ -44,6 +44,7 @@
             </div>
           </div>
           <div class="weather-meta" id="weatherMeta"></div>
+          <div class="weather-extra" id="weatherExtra" hidden></div>
           <button class="link-btn" id="weatherSetupBtn" type="button" hidden>选择城市</button>
         </div>
       </section>
@@ -126,6 +127,8 @@
             <input id="sleepAfterInput" type="number" min="15" max="900" step="5" inputmode="numeric">
           </label>
           <label class="switch-row"><input type="checkbox" id="autoResetInput"> <span>每天零点清空清单勾选</span></label>
+          <label class="switch-row"><input type="checkbox" id="burnInProtectionInput"> <span>OLED 防灼屏（轻微移动界面）</span></label>
+          <p class="small muted">每 3 分钟把主界面轻微移动几像素，减少时钟和卡片固定不动造成的烧屏。</p>
         </section>
 
         <section class="setting-group">
@@ -135,12 +138,13 @@
             <div class="camera-preview-empty" id="cameraPreviewEmpty">摄像头未启动</div>
             <div class="camera-detection" id="cameraDetection">等待检测…</div>
           </div>
-          <p class="small muted">在镜头前挥手：右下角显示“检测到有人靠近”就说明感应正常。预览只在设置面板打开时显示。若状态一直停在“正在启动”，点“重新启动摄像头”并在系统询问时允许摄像头。</p>
+          <p class="small muted">在镜头前挥手：右下角显示“检测到有人靠近”就说明感应正常。预览只在设置面板打开时显示。若状态一直停在“正在启动”，点“重新启动摄像头”并在系统询问时允许摄像头。画面卡住时健康检查会自动重启，连续失败会自动停止重试；健康状态显示在下方。</p>
           <div class="button-row">
             <button id="simulatePersonBtn" class="btn-secondary" type="button">模拟有人靠近</button>
             <button id="restartCameraBtn" class="btn-ghost" type="button">重新启动摄像头</button>
           </div>
           <p id="cameraStatusText" class="small muted">摄像头：未知</p>
+          <p id="cameraHealthText" class="small muted">健康检查：未运行</p>
           <p class="small muted">“模拟有人靠近”会关闭设置并走一遍自动朗读流程，用于检查语音和自动提醒；测试会忽略提醒时段和冷却时间。</p>
         </section>
 

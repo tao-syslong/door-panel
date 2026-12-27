@@ -1,5 +1,5 @@
 /* Offline app shell for the door panel. Bump CACHE_NAME after changing app files. */
-const CACHE_NAME = 'door-panel-v5';
+const CACHE_NAME = 'door-panel-v6';
 const APP_SHELL = [
   './',
   './index.html',
