@@ -114,11 +114,6 @@ input[type="range"] {
   accent-color: var(--accent);
 }
 
-input[type="time"] {
-  min-width: 0;
-  padding: 9px 10px;
-}
-
 .app {
   height: 100%;
   width: 100%;
@@ -189,6 +184,10 @@ input[type="time"] {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
   text-shadow: 0 0 48px rgba(255, 178, 74, 0.13);
+}
+
+.clock-date {
+  display: none;
 }
 
 .card {
@@ -427,56 +426,65 @@ input[type="time"] {
   gap: 9px;
 }
 
-.depart-btn {
+.auto-reminder {
   width: 100%;
-  min-height: 76px;
+  min-height: 68px;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 13px;
-  padding: 13px 20px;
+  padding: 12px 20px;
   border-radius: 24px;
-  color: var(--accent-ink);
-  background: linear-gradient(135deg, #ffc66d 0%, #ff9a4d 55%, #ff8240 100%);
+  color: #eef2f8;
+  background:
+    linear-gradient(135deg, rgba(255, 178, 74, 0.13), rgba(255, 139, 63, 0.06));
+  border: 1px solid rgba(255, 178, 74, 0.22);
   box-shadow:
-    0 16px 44px rgba(255, 142, 63, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  transition: filter 0.18s ease, transform 0.18s ease;
+    0 14px 40px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.depart-btn:hover {
-  filter: brightness(1.04);
+.auto-reminder.speaking {
+  background:
+    linear-gradient(135deg, rgba(255, 178, 74, 0.24), rgba(255, 139, 63, 0.12));
+  border-color: rgba(255, 178, 74, 0.5);
 }
 
-.depart-btn:active {
-  transform: scale(0.985);
-  filter: brightness(0.97);
-}
-
-.depart-btn svg {
+.reminder-icon {
   flex: 0 0 auto;
-  filter: drop-shadow(0 2px 4px rgba(80, 35, 0, 0.15));
+  color: var(--accent);
+  filter: drop-shadow(0 3px 10px rgba(255, 165, 70, 0.28));
 }
 
-.depart-text {
+.auto-reminder.speaking .reminder-icon {
+  animation: reminder-pulse 1.1s ease-in-out infinite;
+}
+
+.reminder-copy {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  line-height: 1.15;
+  line-height: 1.18;
   text-align: left;
 }
 
-.depart-title {
-  font-size: 1.28rem;
-  font-weight: 760;
+.reminder-title {
+  font-size: 1.12rem;
+  font-weight: 720;
   letter-spacing: 0.015em;
+  color: #f8fafc;
 }
 
-.depart-sub {
-  margin-top: 3px;
-  font-size: 0.75rem;
-  font-weight: 560;
-  opacity: 0.7;
+.reminder-sub {
+  margin-top: 4px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+@keyframes reminder-pulse {
+  0%, 100% { opacity: 0.65; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.06); }
 }
 
 .hint {
@@ -506,8 +514,8 @@ input[type="time"] {
   pointer-events: auto;
 }
 
-/* Keep blocking taps while the wake transition fades out, so that the tap
-   which wakes the panel cannot also press the departure button underneath. */
+/* Keep blocking taps while the wake transition fades out, so the tap that
+   wakes the panel cannot also click anything underneath. */
 .sleep-overlay.waking {
   opacity: 0;
   pointer-events: auto;
@@ -719,12 +727,6 @@ body.sleeping #app {
   min-height: 30px;
 }
 
-.switch-row.compact {
-  min-height: 26px;
-  font-size: 0.85rem;
-  color: #c4ccd8;
-}
-
 .small {
   font-size: 0.78rem;
   line-height: 1.55;
@@ -816,31 +818,6 @@ body.sleeping #app {
   font-size: 0.75rem;
 }
 
-.window {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.028);
-  border: 1px solid rgba(255, 255, 255, 0.055);
-}
-
-.time-pair {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.time-pair input {
-  flex: 1 1 0;
-}
-
-.dash {
-  color: var(--muted);
-  flex: 0 0 auto;
-}
-
 hr {
   border: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -902,8 +879,8 @@ hr {
     padding: 11px 15px;
   }
 
-  .depart-btn {
-    min-height: 68px;
+  .auto-reminder {
+    min-height: 62px;
   }
 }
 
@@ -912,20 +889,31 @@ hr {
 @media (orientation: landscape) and (max-height: 520px) {
   .screen {
     display: grid;
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 0.84fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "top top"
-      "clock weather"
-      "list actions";
-    gap: 9px 14px;
+      "top list"
+      "clock list"
+      "weather list"
+      "actions list";
+    gap: 8px 14px;
     padding-top: max(env(safe-area-inset-top), 8px);
     padding-bottom: max(env(safe-area-inset-bottom), 8px);
   }
 
   .topbar {
     grid-area: top;
-    min-height: 26px;
+    min-height: 32px;
+    justify-content: flex-end;
+  }
+
+  .topbar .date {
+    display: none;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
   }
 
   .clock-wrap {
@@ -935,39 +923,65 @@ hr {
   }
 
   .clock {
-    font-size: clamp(4.2rem, 19vh, 6.6rem);
+    font-size: clamp(4.6rem, 30vh, 7.8rem);
+  }
+
+  .clock-date {
+    display: block;
+    margin-top: 5px;
+    color: #c2cad8;
+    font-size: 1.08rem;
+    font-weight: 560;
+    letter-spacing: 0.03em;
   }
 
   .weather-card {
     grid-area: weather;
     align-self: stretch;
-    padding: 10px 14px;
+    padding: 12px 16px;
   }
 
   .weather-top {
-    gap: 10px;
+    gap: 14px;
   }
 
   .weather-icon {
-    font-size: 2rem;
+    font-size: 3rem;
   }
 
   .weather-temp {
-    font-size: 2rem;
+    font-size: 2.95rem;
+  }
+
+  .weather-desc {
+    font-size: 1.05rem;
+  }
+
+  .weather-place {
+    font-size: 0.82rem;
   }
 
   .weather-meta {
-    gap: 2px 12px;
-    font-size: 0.76rem;
+    gap: 2px 13px;
+    font-size: 0.82rem;
+  }
+
+  .weather-setup-btn {
+    margin-top: 8px;
   }
 
   .list-card {
     grid-area: list;
     min-height: 0;
+    padding: 12px 14px 10px;
   }
 
   .list-card .card-head {
     padding-bottom: 6px;
+  }
+
+  .card-head h2 {
+    font-size: 0.9rem;
   }
 
   .checklist {
@@ -976,29 +990,51 @@ hr {
 
   .check-item {
     min-height: 38px;
-    padding: 5px 9px;
+    padding: 4px 9px;
     font-size: 0.92rem;
+    gap: 8px;
+  }
+
+  .check-item .check-box {
+    min-width: 21px;
+    width: 21px;
+    height: 21px;
   }
 
   .note {
     margin-top: 6px;
-    padding: 7px 10px;
-    font-size: 0.8rem;
+    padding: 6px 9px;
+    border-radius: 10px;
+    font-size: 0.78rem;
+    line-height: 1.4;
   }
 
   .actions {
     grid-area: actions;
     align-self: end;
-    gap: 6px;
+    gap: 0;
   }
 
-  .depart-btn {
-    min-height: 66px;
-    border-radius: 20px;
+  .auto-reminder {
+    min-height: 46px;
+    padding: 6px 12px;
+    gap: 8px;
+    border-radius: 16px;
+    box-shadow: none;
   }
 
-  .depart-title {
-    font-size: 1.12rem;
+  .auto-reminder .reminder-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .reminder-title {
+    font-size: 0.88rem;
+  }
+
+  .reminder-sub {
+    margin-top: 2px;
+    font-size: 0.68rem;
   }
 
   .hint {
@@ -1040,5 +1076,7 @@ hr {
   *::after {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

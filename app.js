@@ -50,6 +50,7 @@
     app: $('app'),
     dateText: $('dateText'),
     clockText: $('clockText'),
+    clockDate: $('clockDate'),
     settingsBtn: $('settingsBtn'),
     weatherCard: $('weatherCard'),
     weatherIcon: $('weatherIcon'),
@@ -61,7 +62,9 @@
     checklist: $('checklist'),
     noteText: $('noteText'),
     checkSummary: $('checkSummary'),
-    departBtn: $('departBtn'),
+    autoReminder: $('autoReminder'),
+    autoReminderTitle: $('autoReminderTitle'),
+    autoReminderSub: $('autoReminderSub'),
     hintText: $('hintText'),
     sleepOverlay: $('sleepOverlay'),
     onboarding: $('onboarding'),
@@ -83,13 +86,6 @@
     checklistInput: $('checklistInput'),
     noteInput: $('noteInput'),
     autoSpeakInput: $('autoSpeakInput'),
-    window1Enabled: $('window1Enabled'),
-    window1Start: $('window1Start'),
-    window1End: $('window1End'),
-    window2Enabled: $('window2Enabled'),
-    window2Start: $('window2Start'),
-    window2End: $('window2End'),
-    weekdaysOnlyInput: $('weekdaysOnlyInput'),
     cooldownInput: $('cooldownInput'),
     voiceSelect: $('voiceSelect'),
     voiceRateSelect: $('voiceRateSelect'),
@@ -111,7 +107,7 @@
 
   function defaultSettings() {
     return {
-      version: 1,
+      version: 2,
       onboarded: false,
       geoPrompted: false,
       location: null,
@@ -125,13 +121,8 @@
       sleepEnabled: true,
       sleepAfterSec: 45,
       autoResetDaily: true,
-      autoSpeakEnabled: false,
-      windows: [
-        { enabled: true, start: '07:00', end: '09:00' },
-        { enabled: true, start: '17:30', end: '19:30' }
-      ],
-      weekdaysOnly: true,
-      autoSpeakCooldownMin: 20,
+      autoSpeakEnabled: true,
+      autoSpeakCooldownMin: 3,
       voiceURI: '',
       voiceRate: 0.95,
       voiceVolume: 0.9
@@ -146,6 +137,9 @@
 
   function normalizeSettings(input) {
     const defaults = defaultSettings();
+    const rawVersion = input && typeof input === 'object' && Number.isFinite(Number(input.version))
+      ? Number(input.version)
+      : 0;
     const s = Object.assign({}, defaults, (input && typeof input === 'object') ? input : {});
 
     s.onboarded = !!s.onboarded;
@@ -154,7 +148,17 @@
     s.sleepEnabled = s.sleepEnabled !== false;
     s.autoResetDaily = s.autoResetDaily !== false;
     s.autoSpeakEnabled = !!s.autoSpeakEnabled;
-    s.weekdaysOnly = s.weekdaysOnly !== false;
+
+    // v1 had an opt-in, time-window based auto announcement. v2 turns the
+    // automatic reminder on for every detected approach and removes the
+    // time-window concept.
+    if (rawVersion < 2) {
+      s.autoSpeakEnabled = true;
+      s.autoSpeakCooldownMin = 3;
+    }
+    s.version = 2;
+    delete s.windows;
+    delete s.weekdaysOnly;
 
     if (!Array.isArray(s.checklist)) s.checklist = DEFAULT_CHECKLIST.slice();
     s.checklist = s.checklist
@@ -171,24 +175,10 @@
 
     s.sensitivity = ['high', 'normal', 'low'].includes(s.sensitivity) ? s.sensitivity : 'normal';
     s.sleepAfterSec = clampNumber(s.sleepAfterSec, 15, 900, 45);
-    s.autoSpeakCooldownMin = clampNumber(s.autoSpeakCooldownMin, 1, 240, 20);
+    s.autoSpeakCooldownMin = clampNumber(s.autoSpeakCooldownMin, 1, 240, 3);
     s.voiceURI = typeof s.voiceURI === 'string' ? s.voiceURI : '';
     s.voiceRate = clampNumber(s.voiceRate, 0.5, 2, 0.95);
     s.voiceVolume = clampNumber(s.voiceVolume, 0.1, 1, 0.9);
-
-    if (!Array.isArray(s.windows) || s.windows.length !== 2) {
-      s.windows = defaults.windows.map((win) => Object.assign({}, win));
-    } else {
-      s.windows = s.windows.map((win, index) => {
-        const fallback = defaults.windows[index];
-        if (!win || typeof win !== 'object') return Object.assign({}, fallback);
-        return {
-          enabled: win.enabled !== false,
-          start: typeof win.start === 'string' ? win.start : fallback.start,
-          end: typeof win.end === 'string' ? win.end : fallback.end
-        };
-      });
-    }
 
     if (
       !s.location ||
@@ -299,16 +289,6 @@
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
   }
 
-  function parseTimeToMinutes(value) {
-    if (typeof value !== 'string') return null;
-    const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
-    if (!match) return null;
-    const hours = Number(match[1]);
-    const minutes = Number(match[2]);
-    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
-    return hours * 60 + minutes;
-  }
-
   function weatherInfo(code, isDay = true) {
     const base = WMO[Number(code)] || { label: '未知', icon: '☁️' };
     let icon = base.icon;
@@ -356,7 +336,9 @@
     const hours = String(now.getHours()).padStart(2, '0');
     const minutes = String(now.getMinutes()).padStart(2, '0');
     els.clockText.textContent = `${hours}:${minutes}`;
-    els.dateText.textContent = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}`;
+    const dateLabel = `${now.getMonth() + 1}月${now.getDate()}日 ${WEEKDAYS[now.getDay()]}`;
+    els.dateText.textContent = dateLabel;
+    if (els.clockDate) els.clockDate.textContent = dateLabel;
   }
 
   function maybeResetDaily() {
@@ -669,6 +651,7 @@
       window.speechSynthesis.speak(utterance);
       speechUnlocked = true;
       updateHint();
+      updateAutoReminderUI();
     } catch (err) {
       // If the browser blocks the unlock attempt, the next user gesture can retry.
     }
@@ -706,9 +689,10 @@
     clearTimeout(speechSafetyTimer);
     speechSafetyTimer = 0;
     lastActivityAt = Date.now();
+    updateAutoReminderUI();
   }
 
-  function speakReminder({ source = 'manual' } = {}) {
+  function speakReminder() {
     if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
       showToast('当前浏览器不支持语音朗读');
       return;
@@ -716,7 +700,6 @@
 
     clearTimeout(autoSpeakTimer);
     autoSpeakTimer = 0;
-    if (source !== 'auto') lastAutoSpeakAt = Date.now();
 
     const text = buildReminderText();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -730,6 +713,7 @@
     const token = ++speechToken;
     speaking = true;
     speechStartedAt = Date.now();
+    updateAutoReminderUI();
 
     const maxMs = Math.min(90000, Math.max(12000, text.length * 500));
     clearTimeout(speechSafetyTimer);
@@ -769,32 +753,11 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Auto reminder windows
+  // Auto reminder
   // ---------------------------------------------------------------------------
-
-  function windowIncludes(win, date) {
-    if (!win || !win.enabled) return false;
-    const start = parseTimeToMinutes(win.start);
-    const end = parseTimeToMinutes(win.end);
-    if (start == null || end == null || start === end) return false;
-
-    const current = date.getHours() * 60 + date.getMinutes();
-    if (start < end) return current >= start && current < end;
-    return current >= start || current < end;
-  }
-
-  function isAutoSpeakWindow(date = new Date()) {
-    if (!settings.autoSpeakEnabled) return false;
-    if (settings.weekdaysOnly) {
-      const day = date.getDay();
-      if (day === 0 || day === 6) return false;
-    }
-    return settings.windows.some((win) => windowIncludes(win, date));
-  }
 
   function scheduleAutoSpeak() {
     if (!started || settingsOpen || !settings.autoSpeakEnabled) return;
-    if (!isAutoSpeakWindow()) return;
     const now = Date.now();
     if (now - lastAutoSpeakAt < settings.autoSpeakCooldownMin * 60 * 1000) return;
     if (speaking) return;
@@ -803,14 +766,14 @@
     autoSpeakTimer = setTimeout(() => {
       autoSpeakTimer = 0;
       if (!started || settingsOpen || !settings.autoSpeakEnabled) return;
-      if (!isAutoSpeakWindow()) return;
       if (Date.now() - lastAutoSpeakAt < settings.autoSpeakCooldownMin * 60 * 1000) return;
+      if (speaking) return;
       if (!speechUnlocked) {
         showToast('自动朗读需要先轻触屏幕一次', 3500);
         return;
       }
       lastAutoSpeakAt = Date.now();
-      speakReminder({ source: 'auto' });
+      speakReminder();
     }, AUTO_SPEAK_DELAY_MS);
   }
 
@@ -840,7 +803,7 @@
     if (!els.hintText) return;
     let base;
     switch (cameraStatus) {
-      case 'active': base = '摄像头感应中 · 靠近自动亮屏'; break;
+      case 'active': base = '摄像头感应中 · 靠近自动亮屏并提醒'; break;
       case 'starting': base = '摄像头正在启动…'; break;
       case 'disabled': base = '人体感应已关闭 · 轻触屏幕唤醒'; break;
       case 'denied': base = '摄像头未授权 · 请在设置里检查'; break;
@@ -854,10 +817,55 @@
     els.hintText.textContent = base;
   }
 
+  function updateAutoReminderUI() {
+    if (!els.autoReminder) return;
+    els.autoReminder.classList.toggle('speaking', speaking);
+
+    if (speaking) {
+      els.autoReminderTitle.textContent = '正在朗读出门提醒';
+      els.autoReminderSub.textContent = '正在播报出门清单与注意事项';
+      return;
+    }
+
+    if (!settings.autoSpeakEnabled) {
+      els.autoReminderTitle.textContent = '自动提醒已关闭';
+      els.autoReminderSub.textContent = '在设置里开启“检测到人时自动朗读”';
+      return;
+    }
+
+    if (!('speechSynthesis' in window)) {
+      els.autoReminderTitle.textContent = '出门提醒';
+      els.autoReminderSub.textContent = '当前浏览器不支持语音朗读';
+      return;
+    }
+
+    if (!speechUnlocked) {
+      els.autoReminderTitle.textContent = '出门提醒';
+      els.autoReminderSub.textContent = '检测到人后自动朗读 · 先轻触屏幕启用语音';
+      return;
+    }
+
+    if (!settings.cameraEnabled || cameraStatus === 'disabled') {
+      els.autoReminderTitle.textContent = '出门提醒';
+      els.autoReminderSub.textContent = '自动朗读已开启，但摄像头感应已关闭';
+      return;
+    }
+
+    if (cameraStatus === 'denied' || cameraStatus === 'error' || cameraStatus === 'unsupported') {
+      els.autoReminderTitle.textContent = '出门提醒';
+      els.autoReminderSub.textContent = '自动朗读已开启，但摄像头不可用';
+      return;
+    }
+
+    els.autoReminderTitle.textContent = '出门提醒';
+    els.autoReminderSub.textContent = '检测到有人靠近时自动朗读';
+  }
+
   function setCameraStatus(state) {
     cameraStatus = state;
     updateCameraStatusText();
     updateHint();
+    updateAutoReminderUI();
   }
 
   function handleCameraError(err) {
@@ -1232,13 +1240,6 @@
     els.noteInput.value = settings.note;
 
     els.autoSpeakInput.checked = settings.autoSpeakEnabled;
-    els.window1Enabled.checked = settings.windows[0].enabled;
-    els.window1Start.value = settings.windows[0].start;
-    els.window1End.value = settings.windows[0].end;
-    els.window2Enabled.checked = settings.windows[1].enabled;
-    els.window2Start.value = settings.windows[1].start;
-    els.window2End.value = settings.windows[1].end;
-    els.weekdaysOnlyInput.checked = settings.weekdaysOnly;
     els.cooldownInput.value = String(settings.autoSpeakCooldownMin);
 
     refreshVoices();
@@ -1265,19 +1266,6 @@
     settings.autoResetDaily = els.autoResetInput.checked;
 
     settings.autoSpeakEnabled = els.autoSpeakInput.checked;
-    settings.windows = [
-      {
-        enabled: els.window1Enabled.checked,
-        start: els.window1Start.value || '',
-        end: els.window1End.value || ''
-      },
-      {
-        enabled: els.window2Enabled.checked,
-        start: els.window2Start.value || '',
-        end: els.window2End.value || ''
-      }
-    ];
-    settings.weekdaysOnly = els.weekdaysOnlyInput.checked;
     settings.autoSpeakCooldownMin = clampNumber(
       els.cooldownInput.value,
       1,
@@ -1304,6 +1292,7 @@
     }
     updateCameraStatusText();
     updateHint();
+    updateAutoReminderUI();
   }
 
   function openSettings() {
@@ -1328,6 +1317,7 @@
     renderWeather();
     updateHint();
     updateCameraStatusText();
+    updateAutoReminderUI();
   }
 
   function resetAllSettings() {
@@ -1345,6 +1335,7 @@
     updateLocationText();
     updateHint();
     updateCameraStatusText();
+    updateAutoReminderUI();
     if (settings.cameraEnabled) restartCamera();
     else stopCamera();
     showToast('已恢复默认设置', 3000);
@@ -1524,14 +1515,6 @@
       init({ fromGesture: true });
     });
 
-    els.departBtn.addEventListener('click', () => {
-      if (sleeping) return;
-      lastActivityAt = Date.now();
-      unlockSpeech();
-      requestWakeLock();
-      speakReminder({ source: 'manual' });
-    });
-
     document.addEventListener('pointerdown', () => {
       if (sleeping) wakeScreen();
       lastActivityAt = Date.now();
@@ -1612,16 +1595,11 @@
     els.autoSpeakInput.addEventListener('change', () => {
       syncFormToSettings();
       saveSettings();
+      updateAutoReminderUI();
     });
-    [
-      els.window1Enabled, els.window1Start, els.window1End,
-      els.window2Enabled, els.window2Start, els.window2End,
-      els.weekdaysOnlyInput, els.cooldownInput
-    ].forEach((control) => {
-      control.addEventListener('change', () => {
-        syncFormToSettings();
-        saveSettings();
-      });
+    els.cooldownInput.addEventListener('change', () => {
+      syncFormToSettings();
+      saveSettings();
     });
     els.voiceSelect.addEventListener('change', () => {
       syncFormToSettings();
@@ -1639,7 +1617,7 @@
       syncFormToSettings();
       saveSettings();
       unlockSpeech();
-      speakReminder({ source: 'test' });
+      speakReminder();
     });
     els.restartCameraBtn.addEventListener('click', restartCamera);
     els.resetChecksBtn.addEventListener('click', () => {

@@ -30,6 +30,7 @@
 
       <section class="clock-wrap" aria-label="当前时间">
         <div class="clock" id="clockText">--:--</div>
+        <div class="clock-date" id="clockDate"></div>
       </section>
 
       <section class="card weather-card" id="weatherCard" aria-live="polite">
@@ -57,16 +58,16 @@
       </section>
 
       <section class="actions">
-        <button class="depart-btn" id="departBtn" type="button" aria-label="朗读出门提醒">
-          <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <div class="auto-reminder" id="autoReminder" role="status" aria-live="polite">
+          <svg class="reminder-icon" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
             <path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.06A4.5 4.5 0 0 0 16.5 12ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54Z"/>
           </svg>
-          <span class="depart-text">
-            <span class="depart-title">出门提醒</span>
-            <span class="depart-sub">轻触朗读未勾选事项</span>
+          <span class="reminder-copy">
+            <span class="reminder-title" id="autoReminderTitle">出门提醒</span>
+            <span class="reminder-sub" id="autoReminderSub">检测到有人靠近时自动朗读</span>
           </span>
-        </button>
-        <p class="hint" id="hintText">轻触屏幕唤醒；摄像头感应开启后会自动亮屏。</p>
+        </div>
+        <p class="hint" id="hintText">轻触屏幕唤醒；检测到人后会自动亮屏并提醒。</p>
       </section>
     </main>
   </div>
@@ -77,12 +78,12 @@
     <div class="onboarding-card">
       <div class="eyebrow">DOOR PANEL</div>
       <h1>让闲着的 iPhone<br>替你守着门口</h1>
-      <p class="onboarding-lead">时钟、天气、出门清单，以及有人靠近时的自动亮屏。</p>
+      <p class="onboarding-lead">时钟、天气、出门清单，以及有人靠近时的自动亮屏和语音提醒。</p>
       <ul class="onboarding-list">
         <li>前置摄像头会常开，用于感应有人靠近；状态栏会出现绿点。</li>
+        <li>检测到有人靠近时，会自动亮屏并朗读出门清单；语音在页面重载后需先触摸一次屏幕解锁。</li>
         <li>“息屏”是黑屏，不是真正关闭屏幕；面板必须保持在前台。</li>
-        <li>首次需要允许摄像头；天气需要联网，定位可选。</li>
-        <li>自动朗读前需要触摸一次屏幕；侧边静音拨片请保持在“响铃”位置。</li>
+        <li>首次需要允许摄像头；天气需要联网，定位可选。侧边静音拨片请保持在“响铃”位置。</li>
       </ul>
       <button id="startBtn" class="btn-primary" type="button">启动面板</button>
       <p class="tiny">建议先打开“引导式访问”，再把手机插电放在门口。</p>
@@ -135,25 +136,8 @@
           <label class="field">附加注意（会一起朗读，可留空）
             <input id="noteInput" type="text" placeholder="例如：今天带快递码 / 下午有会">
           </label>
-          <label class="switch-row"><input type="checkbox" id="autoSpeakInput"> <span>出门时段检测到人时自动朗读</span></label>
-          <p class="small muted">只靠这台手机无法判断“真的出门”，这里用“时段 + 有人靠近”作为近似触发。误触发可以关掉这个开关。</p>
-          <div class="window">
-            <label class="switch-row compact"><input type="checkbox" id="window1Enabled"><span>时段 1</span></label>
-            <div class="time-pair">
-              <input type="time" id="window1Start">
-              <span class="dash">–</span>
-              <input type="time" id="window1End">
-            </div>
-          </div>
-          <div class="window">
-            <label class="switch-row compact"><input type="checkbox" id="window2Enabled"><span>时段 2</span></label>
-            <div class="time-pair">
-              <input type="time" id="window2Start">
-              <span class="dash">–</span>
-              <input type="time" id="window2End">
-            </div>
-          </div>
-          <label class="switch-row"><input type="checkbox" id="weekdaysOnlyInput"> <span>仅周一至周五</span></label>
+          <label class="switch-row"><input type="checkbox" id="autoSpeakInput"> <span>检测到人时自动朗读（出门提醒）</span></label>
+          <p class="small muted">识别到有人靠近后，自动朗读未勾选清单、天气和备注。单靠一台手机无法区分出门还是回家，访客靠近也会触发；可用冷却时间避免连续重复。</p>
           <label class="field">自动提醒冷却时间（分钟）
             <input id="cooldownInput" type="number" min="1" max="240" step="1" inputmode="numeric">
           </label>
