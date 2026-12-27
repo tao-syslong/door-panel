@@ -92,6 +92,10 @@
     voiceVolumeInput: $('voiceVolumeInput'),
     testVoiceBtn: $('testVoiceBtn'),
     cameraStatusText: $('cameraStatusText'),
+    cameraPreviewCanvas: $('cameraPreviewCanvas'),
+    cameraPreviewEmpty: $('cameraPreviewEmpty'),
+    cameraDetection: $('cameraDetection'),
+    simulatePersonBtn: $('simulatePersonBtn'),
     restartCameraBtn: $('restartCameraBtn'),
     resetChecksBtn: $('resetChecksBtn'),
     sleepNowBtn: $('sleepNowBtn'),
@@ -259,7 +263,8 @@
   let cameraBlocked = false;
   let cameraStatus = 'idle';
   let cameraSession = 0;
-  let cameraFirstSuccessShown = false;
+  let cameraStartTimer = 0;
+  let cameraPreviewContext = null;
   let motionTimer = 0;
   let motionContext = null;
   let motionPrev = null;
@@ -777,13 +782,42 @@
     }, AUTO_SPEAK_DELAY_MS);
   }
 
+  function simulatePersonApproach() {
+    if (!started) return;
+
+    unlockSpeech();
+    requestWakeLock();
+    closeSettings();
+
+    const now = Date.now();
+    presence = true;
+    clearTimeout(presenceOffTimer);
+    presenceOffTimer = setTimeout(() => {
+      presence = false;
+      updateCameraTestUI();
+    }, PRESENCE_CLEAR_MS);
+
+    lastActivityAt = now;
+    if (sleeping) wakeScreen();
+    updateCameraTestUI();
+    clearTimeout(autoSpeakTimer);
+    autoSpeakTimer = 0;
+    speakReminder();
+    showToast(
+      settings.autoSpeakEnabled
+        ? '已模拟有人靠近，正在测试自动提醒'
+        : '自动朗读当前已关闭，本次仅测试朗读',
+      3200
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Camera / presence detection
   // ---------------------------------------------------------------------------
 
   function cameraStatusLabel(state) {
     switch (state) {
-      case 'active': return '摄像头：工作中（状态栏绿点会常亮）';
+      case 'active': return '摄像头：启动成功（状态栏绿点会常亮）';
       case 'starting': return '摄像头：正在启动…';
       case 'disabled': return '摄像头：已关闭';
       case 'denied': return '摄像头：未授权';
@@ -794,8 +828,66 @@
   }
 
   function updateCameraStatusText() {
-    if (els.cameraStatusText) {
-      els.cameraStatusText.textContent = cameraStatusLabel(cameraStatus);
+    if (!els.cameraStatusText) return;
+    els.cameraStatusText.textContent = cameraStatusLabel(cameraStatus);
+    els.cameraStatusText.classList.toggle('camera-status-ok', cameraStatus === 'active');
+  }
+
+  function updateCameraTestUI() {
+    if (!els.cameraDetection) return;
+
+    const detected = cameraActive && presence;
+    els.cameraDetection.classList.toggle('detected', detected);
+
+    if (cameraActive) {
+      els.cameraDetection.textContent = presence ? '检测到有人靠近' : '等待画面变化';
+    } else if (cameraStatus === 'starting') {
+      els.cameraDetection.textContent = '正在启动…';
+    } else if (cameraStatus === 'disabled') {
+      els.cameraDetection.textContent = '感应已关闭';
+    } else if (cameraStatus === 'denied') {
+      els.cameraDetection.textContent = '未授权';
+    } else if (cameraStatus === 'error' || cameraStatus === 'unsupported') {
+      els.cameraDetection.textContent = '摄像头不可用';
+    } else {
+      els.cameraDetection.textContent = '摄像头未启动';
+    }
+
+    if (els.cameraPreviewEmpty) {
+      if (cameraActive) {
+        els.cameraPreviewEmpty.hidden = true;
+      } else {
+        els.cameraPreviewEmpty.hidden = false;
+        let text = '摄像头未启动';
+        if (cameraStatus === 'starting') text = '正在启动摄像头…';
+        else if (cameraStatus === 'disabled') text = '摄像头感应已关闭';
+        else if (cameraStatus === 'denied') text = '摄像头未授权';
+        else if (cameraStatus === 'error' || cameraStatus === 'unsupported') text = '摄像头不可用';
+        els.cameraPreviewEmpty.textContent = text;
+      }
+    }
+  }
+
+  function drawCameraPreview() {
+    if (!settingsOpen || !cameraActive || !els.cameraPreviewCanvas) return;
+    if (!cameraPreviewContext) {
+      try {
+        cameraPreviewContext = els.cameraPreviewCanvas.getContext('2d');
+      } catch (err) {
+        cameraPreviewContext = null;
+      }
+    }
+    if (!cameraPreviewContext) return;
+    try {
+      cameraPreviewContext.drawImage(
+        els.camera,
+        0,
+        0,
+        els.cameraPreviewCanvas.width,
+        els.cameraPreviewCanvas.height
+      );
+    } catch (err) {
+      // A preview frame is optional; never let it affect motion detection.
     }
   }
 
@@ -866,9 +958,12 @@
     updateCameraStatusText();
     updateHint();
     updateAutoReminderUI();
+    updateCameraTestUI();
   }
 
   function handleCameraError(err) {
+    clearTimeout(cameraStartTimer);
+    cameraStartTimer = 0;
     const name = err && err.name ? err.name : '';
     let message = '摄像头启动失败';
 
@@ -899,6 +994,18 @@
     cameraStarting = false;
     cameraActive = false;
     motionPrev = null;
+    clearTimeout(cameraStartTimer);
+    cameraStartTimer = 0;
+    if (cameraPreviewContext && els.cameraPreviewCanvas) {
+      try {
+        cameraPreviewContext.clearRect(
+          0,
+          0,
+          els.cameraPreviewCanvas.width,
+          els.cameraPreviewCanvas.height
+        );
+      } catch (err) { /* ignore */ }
+    }
 
     const stream = cameraStream;
     cameraStream = null;
@@ -963,6 +1070,15 @@
     cameraStarting = true;
     setCameraStatus('starting');
 
+    clearTimeout(cameraStartTimer);
+    cameraStartTimer = setTimeout(() => {
+      if (cameraStatus !== 'starting') return;
+      cameraStartTimer = 0;
+      stopCamera();
+      setCameraStatus('error');
+      showToast('摄像头启动超时。请点“重新启动摄像头”，并在系统询问时允许使用摄像头。', 8000);
+    }, 10000);
+
     let stream = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -975,10 +1091,12 @@
         }
       });
     } catch (err) {
+      if (session !== cameraSession) return;
       if (err && (err.name === 'OverconstrainedError' || err.name === 'ConstraintNotSatisfiedError')) {
         try {
           stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
         } catch (fallbackErr) {
+          if (session !== cameraSession) return;
           cameraStarting = false;
           handleCameraError(fallbackErr);
           return;
@@ -989,8 +1107,6 @@
         return;
       }
     }
-
-    cameraStarting = false;
 
     if (session !== cameraSession || !settings.cameraEnabled || !started) {
       if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -1003,6 +1119,7 @@
     try {
       await els.camera.play();
     } catch (err) {
+      if (session !== cameraSession) return;
       stopCamera();
       handleCameraError(err);
       return;
@@ -1014,6 +1131,9 @@
       return;
     }
 
+    clearTimeout(cameraStartTimer);
+    cameraStartTimer = 0;
+    cameraStarting = false;
     cameraActive = true;
     cameraBlocked = false;
     motionPrev = null;
@@ -1021,11 +1141,7 @@
       track.addEventListener('ended', onCameraTrackEnded);
     });
     setCameraStatus('active');
-
-    if (!cameraFirstSuccessShown) {
-      cameraFirstSuccessShown = true;
-      showToast('摄像头感应已开启', 2600);
-    }
+    showToast('摄像头启动成功', 2600);
   }
 
   async function ensureCamera() {
@@ -1040,7 +1156,6 @@
 
   function restartCamera() {
     cameraBlocked = false;
-    cameraFirstSuccessShown = false;
     stopCamera();
     if (settings.cameraEnabled) {
       setTimeout(() => {
@@ -1074,6 +1189,8 @@
     } catch (err) {
       return;
     }
+
+    drawCameraPreview();
 
     let pixels;
     try {
@@ -1125,9 +1242,11 @@
     clearTimeout(presenceOffTimer);
     presenceOffTimer = setTimeout(() => {
       presence = false;
+      updateCameraTestUI();
     }, PRESENCE_CLEAR_MS);
 
     lastActivityAt = now;
+    updateCameraTestUI();
     if (sleeping) wakeScreen();
     if (!wasPresent) scheduleAutoSpeak();
   }
@@ -1303,6 +1422,8 @@
     fillSettingsForm();
     els.settingsSheet.hidden = false;
     updateHint();
+    updateCameraTestUI();
+    drawCameraPreview();
   }
 
   function closeSettings() {
@@ -1457,6 +1578,19 @@
     if (sleeping) wakeScreen();
     unlockSpeech();
     requestWakeLock();
+
+    // After a startup timeout, let the next tap retry the camera request. This
+    // makes sure getUserMedia runs inside a user gesture if iOS requires one.
+    if (
+      started &&
+      settings.cameraEnabled &&
+      !cameraBlocked &&
+      cameraStatus === 'error' &&
+      !cameraStream &&
+      !cameraStarting
+    ) {
+      startCamera();
+    }
   }
 
   async function init({ fromGesture = false } = {}) {
@@ -1619,6 +1753,7 @@
       unlockSpeech();
       speakReminder();
     });
+    els.simulatePersonBtn.addEventListener('click', simulatePersonApproach);
     els.restartCameraBtn.addEventListener('click', restartCamera);
     els.resetChecksBtn.addEventListener('click', () => {
       settings.checked = [];

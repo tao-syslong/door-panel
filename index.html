@@ -129,6 +129,22 @@
         </section>
 
         <section class="setting-group">
+          <h3>摄像头测试</h3>
+          <div class="camera-preview">
+            <canvas id="cameraPreviewCanvas" width="320" height="240" aria-label="前置摄像头预览"></canvas>
+            <div class="camera-preview-empty" id="cameraPreviewEmpty">摄像头未启动</div>
+            <div class="camera-detection" id="cameraDetection">等待检测…</div>
+          </div>
+          <p class="small muted">在镜头前挥手：右下角显示“检测到有人靠近”就说明感应正常。预览只在设置面板打开时显示。若状态一直停在“正在启动”，点“重新启动摄像头”并在系统询问时允许摄像头。</p>
+          <div class="button-row">
+            <button id="simulatePersonBtn" class="btn-secondary" type="button">模拟有人靠近</button>
+            <button id="restartCameraBtn" class="btn-ghost" type="button">重新启动摄像头</button>
+          </div>
+          <p id="cameraStatusText" class="small muted">摄像头：未知</p>
+          <p class="small muted">“模拟有人靠近”会关闭设置并走一遍自动朗读流程，用于检查语音和自动提醒。</p>
+        </section>
+
+        <section class="setting-group">
           <h3>出门提醒</h3>
           <label class="field">出门清单（每行一项）
             <textarea id="checklistInput" rows="6" placeholder="手机&#10;钥匙&#10;钱包"></textarea>
@@ -166,10 +182,8 @@
         </section>
 
         <section class="setting-group">
-          <h3>运行状态</h3>
-          <p id="cameraStatusText" class="small muted">摄像头：未知</p>
+          <h3>其他操作</h3>
           <div class="button-row">
-            <button id="restartCameraBtn" class="btn-ghost" type="button">重新启动摄像头</button>
             <button id="resetChecksBtn" class="btn-ghost" type="button">清空勾选</button>
             <button id="sleepNowBtn" class="btn-ghost" type="button">立即黑屏</button>
           </div>
@@ -185,7 +199,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <video id="camera" playsinline muted aria-hidden="true"></video>
+  <video id="camera" playsinline muted autoplay aria-hidden="true"></video>
   <canvas id="motionCanvas" width="64" height="48" aria-hidden="true"></canvas>
 
   <script src="./app.js"></script>
