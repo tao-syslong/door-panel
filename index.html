@@ -141,7 +141,7 @@
             <button id="restartCameraBtn" class="btn-ghost" type="button">重新启动摄像头</button>
           </div>
           <p id="cameraStatusText" class="small muted">摄像头：未知</p>
-          <p class="small muted">“模拟有人靠近”会关闭设置并走一遍自动朗读流程，用于检查语音和自动提醒。</p>
+          <p class="small muted">“模拟有人靠近”会关闭设置并走一遍自动朗读流程，用于检查语音和自动提醒；测试会忽略提醒时段和冷却时间。</p>
         </section>
 
         <section class="setting-group">
@@ -153,7 +153,26 @@
             <input id="noteInput" type="text" placeholder="例如：今天带快递码 / 下午有会">
           </label>
           <label class="switch-row"><input type="checkbox" id="autoSpeakInput"> <span>检测到人时自动朗读（出门提醒）</span></label>
-          <p class="small muted">识别到有人靠近后，自动朗读未勾选清单、天气和备注。单靠一台手机无法区分出门还是回家，访客靠近也会触发；可用冷却时间避免连续重复。</p>
+          <p class="small muted">识别到有人靠近后，自动朗读未勾选清单、天气、穿衣/雨具建议和备注。单靠一台手机无法区分出门还是回家，访客靠近也会触发；可用冷却时间避免连续重复。</p>
+          <label class="switch-row"><input type="checkbox" id="autoSpeakWindowEnabledInput"> <span>只在指定时段自动朗读</span></label>
+          <p class="small muted">开启后，只有下面启用的时段内检测到人才朗读；时段外只自动亮屏，不朗读。关闭则不限制时段。</p>
+          <div class="time-window">
+            <label class="switch-row compact"><input type="checkbox" id="window1EnabledInput"> <span>时段 1</span></label>
+            <div class="time-pair">
+              <input id="window1StartInput" type="time" step="60" aria-label="时段 1 开始时间">
+              <span class="time-dash">至</span>
+              <input id="window1EndInput" type="time" step="60" aria-label="时段 1 结束时间">
+            </div>
+          </div>
+          <div class="time-window">
+            <label class="switch-row compact"><input type="checkbox" id="window2EnabledInput"> <span>时段 2</span></label>
+            <div class="time-pair">
+              <input id="window2StartInput" type="time" step="60" aria-label="时段 2 开始时间">
+              <span class="time-dash">至</span>
+              <input id="window2EndInput" type="time" step="60" aria-label="时段 2 结束时间">
+            </div>
+          </div>
+          <label class="switch-row"><input type="checkbox" id="weekdaysOnlyInput"> <span>仅在周一至周五（周末不自动朗读）</span></label>
           <label class="field">自动提醒冷却时间（分钟）
             <input id="cooldownInput" type="number" min="1" max="240" step="1" inputmode="numeric">
           </label>
@@ -199,7 +218,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <video id="camera" playsinline muted autoplay aria-hidden="true"></video>
+  <video id="camera" playsinline webkit-playsinline muted autoplay aria-hidden="true"></video>
   <canvas id="motionCanvas" width="64" height="48" aria-hidden="true"></canvas>
 
   <script src="./app.js"></script>

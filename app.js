@@ -4,6 +4,7 @@
   const STORAGE_KEY = 'doorPanel.v1';
   const WEATHER_TTL_MS = 15 * 60 * 1000;
   const WEATHER_TIP_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  const CAMERA_PLAY_TIMEOUT_MS = 6000;
   const CAMERA_ANALYSIS_INTERVAL_MS = 250;
   const MOTION_IGNORE_AFTER_SLEEP_MS = 4000;
   const MOTION_IGNORE_AFTER_WAKE_MS = 1200;
@@ -90,6 +91,14 @@
     checklistInput: $('checklistInput'),
     noteInput: $('noteInput'),
     autoSpeakInput: $('autoSpeakInput'),
+    autoSpeakWindowEnabledInput: $('autoSpeakWindowEnabledInput'),
+    window1EnabledInput: $('window1EnabledInput'),
+    window1StartInput: $('window1StartInput'),
+    window1EndInput: $('window1EndInput'),
+    window2EnabledInput: $('window2EnabledInput'),
+    window2StartInput: $('window2StartInput'),
+    window2EndInput: $('window2EndInput'),
+    weekdaysOnlyInput: $('weekdaysOnlyInput'),
     cooldownInput: $('cooldownInput'),
     voiceSelect: $('voiceSelect'),
     voiceRateSelect: $('voiceRateSelect'),
@@ -115,7 +124,7 @@
 
   function defaultSettings() {
     return {
-      version: 2,
+      version: 3,
       onboarded: false,
       geoPrompted: false,
       location: null,
@@ -130,6 +139,12 @@
       sleepAfterSec: 45,
       autoResetDaily: true,
       autoSpeakEnabled: true,
+      autoSpeakWindowEnabled: true,
+      weekdaysOnly: false,
+      windows: [
+        { enabled: true, start: '07:00', end: '09:00' },
+        { enabled: true, start: '17:30', end: '19:30' }
+      ],
       autoSpeakCooldownMin: 3,
       voiceURI: '',
       voiceRate: 0.95,
@@ -141,6 +156,22 @@
     const n = Number(value);
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
+  }
+
+  function parseTimeToMinutes(value) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || '').trim());
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+    return hours * 60 + minutes;
+  }
+
+  function normalizeClockText(value, fallback) {
+    const minutes = parseTimeToMinutes(value);
+    if (minutes == null) return fallback;
+    const hours = Math.floor(minutes / 60);
+    return `${String(hours).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
   }
 
   function normalizeSettings(input) {
@@ -157,16 +188,29 @@
     s.autoResetDaily = s.autoResetDaily !== false;
     s.autoSpeakEnabled = !!s.autoSpeakEnabled;
 
-    // v1 had an opt-in, time-window based auto announcement. v2 turns the
-    // automatic reminder on for every detected approach and removes the
-    // time-window concept.
+    // v1 had an opt-in, time-window based auto announcement. v2 turned the
+    // automatic reminder on for every detected approach. v3 brings optional
+    // time windows back; preserve windows from older data when they exist.
     if (rawVersion < 2) {
       s.autoSpeakEnabled = true;
       s.autoSpeakCooldownMin = 3;
     }
-    s.version = 2;
-    delete s.windows;
-    delete s.weekdaysOnly;
+    s.version = 3;
+    s.autoSpeakWindowEnabled = s.autoSpeakWindowEnabled !== false;
+    s.weekdaysOnly = !!s.weekdaysOnly;
+
+    const defaultWindows = defaults.windows;
+    const rawWindows = Array.isArray(s.windows) ? s.windows : [];
+    s.windows = defaultWindows.map((fallback, index) => {
+      const raw = rawWindows[index] && typeof rawWindows[index] === 'object'
+        ? rawWindows[index]
+        : {};
+      return {
+        enabled: raw.enabled !== false,
+        start: normalizeClockText(raw.start, fallback.start),
+        end: normalizeClockText(raw.end, fallback.end)
+      };
+    });
 
     if (!Array.isArray(s.checklist)) s.checklist = DEFAULT_CHECKLIST.slice();
     s.checklist = s.checklist
@@ -254,6 +298,7 @@
   let presenceOffTimer = 0;
   let lastAutoSpeakAt = 0;
   let autoSpeakTimer = 0;
+  let lastAutoReminderMinute = -1;
 
   let weatherState = 'idle'; // idle | loading | ready | error
   let weatherFetching = false;
@@ -297,6 +342,25 @@
     return window.navigator.standalone === true ||
       (typeof window.matchMedia === 'function' &&
         window.matchMedia('(display-mode: standalone)').matches);
+  }
+
+  function isWithinAutoSpeakWindow(date = new Date()) {
+    if (!settings.autoSpeakWindowEnabled) return true;
+    if (settings.weekdaysOnly) {
+      const weekday = date.getDay();
+      if (weekday === 0 || weekday === 6) return false;
+    }
+
+    const minutes = date.getHours() * 60 + date.getMinutes();
+    return settings.windows.some((window) => {
+      if (!window || window.enabled === false) return false;
+      const start = parseTimeToMinutes(window.start);
+      const end = parseTimeToMinutes(window.end);
+      if (start == null || end == null || start === end) return false;
+      if (start < end) return minutes >= start && minutes < end;
+      // A window such as 22:00–02:00 crosses midnight.
+      return minutes >= start || minutes < end;
+    });
   }
 
   function formatShortTime(timestamp) {
@@ -490,44 +554,147 @@
     let description = info.label;
     if (current.apparent != null) description += ` · 体感 ${Math.round(current.apparent)}°`;
     els.weatherDesc.textContent = description;
-    els.weatherPlace.textContent = weatherState === 'error'
-      ? `${location.name} · 离线`
-      : location.name;
+    let placeText = weatherState === 'error' ? `${location.name} · 离线` : location.name;
+    if (cache.fetchedAt) placeText += ` · 更新 ${formatShortTime(cache.fetchedAt)}`;
+    els.weatherPlace.textContent = placeText;
 
     const metaItems = [];
-    if (daily.max != null) metaItems.push(`最高 ${Math.round(daily.max)}°`);
-    if (daily.min != null) metaItems.push(`最低 ${Math.round(daily.min)}°`);
+    if (daily.min != null && daily.max != null) {
+      metaItems.push(`最低 ${Math.round(daily.min)}° / 最高 ${Math.round(daily.max)}°`);
+    } else if (daily.max != null) {
+      metaItems.push(`最高 ${Math.round(daily.max)}°`);
+    } else if (daily.min != null) {
+      metaItems.push(`最低 ${Math.round(daily.min)}°`);
+    }
     if (daily.precipitationProbability != null) {
       metaItems.push(`降水 ${Math.round(daily.precipitationProbability)}%`);
     }
-    if (cache.fetchedAt) metaItems.push(`更新 ${formatShortTime(cache.fetchedAt)}`);
 
-    els.weatherMeta.replaceChildren(...metaItems.map((text) => {
+    const metaNodes = metaItems.map((text) => {
       const span = document.createElement('span');
       span.className = 'weather-meta-item';
       span.textContent = text;
       return span;
-    }));
+    });
+
+    const advice = getWeatherAdvice();
+    if (advice && advice.display) {
+      const span = document.createElement('span');
+      span.className = 'weather-meta-item weather-advice-item';
+      span.textContent = advice.display;
+      metaNodes.push(span);
+    }
+
+    els.weatherMeta.replaceChildren(...metaNodes);
   }
 
-  function getWeatherTip() {
+  function getWeatherAdvice({ freshOnly = false } = {}) {
     const cache = settings.weatherCache;
     if (!cache || !cache.data) return null;
-    if (Date.now() - cache.fetchedAt > WEATHER_TIP_MAX_AGE_MS) return null;
+    if (freshOnly && Date.now() - cache.fetchedAt > WEATHER_TIP_MAX_AGE_MS) return null;
 
     const current = cache.data.current || {};
     const daily = cache.data.daily || {};
     const info = weatherInfo(current.code, current.isDay);
     const dailyInfo = weatherInfo(daily.code, true);
-    const precipitation = typeof daily.precipitationProbability === 'number'
-      ? daily.precipitationProbability
-      : null;
+    const toNumber = (value) => (
+      typeof value === 'number' && Number.isFinite(value) ? value : null
+    );
+    const currentTemp = toNumber(current.temperature);
+    const currentApparent = toNumber(current.apparent);
+    const dailyMax = toNumber(daily.max);
+    const dailyMin = toNumber(daily.min);
+    const precipitation = toNumber(daily.precipitationProbability);
+
+    let feel = currentApparent != null ? currentApparent : currentTemp;
+    let feelSource = '';
+    if (feel != null) {
+      feelSource = currentApparent != null
+        ? `现在体感 ${Math.round(feel)} 度`
+        : `现在约 ${Math.round(feel)} 度`;
+    } else if (dailyMin != null && dailyMax != null) {
+      feel = (dailyMin + dailyMax) / 2;
+      feelSource = `今天约 ${Math.round(feel)} 度`;
+    }
+
+    let clothingShort = '';
+    let clothingSentence = '';
+    if (feel != null) {
+      if (feel < 0) {
+        clothingShort = '羽绒服';
+        clothingSentence = '注意保暖，穿羽绒服或厚外套';
+      } else if (feel < 8) {
+        clothingShort = '厚外套';
+        clothingSentence = '穿厚外套或毛衣';
+      } else if (feel < 15) {
+        clothingShort = '外套';
+        clothingSentence = '穿外套，里面搭配长袖';
+      } else if (feel < 22) {
+        clothingShort = '薄外套';
+        clothingSentence = '穿薄外套或长袖';
+      } else if (feel < 28) {
+        clothingShort = '短袖';
+        clothingSentence = '穿短袖或薄衫';
+      } else {
+        clothingShort = '短袖+防晒';
+        clothingSentence = '穿短袖，注意防晒补水';
+      }
+    }
+
+    let extraShort = '';
+    let extraVoice = '';
+    if (dailyMin != null && dailyMax != null && dailyMax - dailyMin >= 10) {
+      extraShort = '温差大';
+      extraVoice = '早晚温差大，注意增减衣物。';
+    }
+
+    const rainNeed = info.rain || dailyInfo.rain || (precipitation != null && precipitation >= 40);
+    const heavyRainCodes = [65, 67, 82, 95, 96, 99];
+    const heavyRain = (precipitation != null && precipitation >= 70) ||
+      heavyRainCodes.includes(Number(current.code)) ||
+      heavyRainCodes.includes(Number(daily.code));
+    const snow = info.snow || dailyInfo.snow;
+
+    let rainGearShort = '';
+    let rainGearVoice = '';
+    if (snow) {
+      rainGearShort = '带伞+防滑鞋';
+      rainGearVoice = '今天有雪，带伞并穿防滑鞋，注意防滑。';
+    } else if (rainNeed) {
+      rainGearShort = heavyRain ? '带伞+防水鞋' : '带伞';
+      if (precipitation != null && precipitation >= 40) {
+        rainGearVoice = `降水概率 ${Math.round(precipitation)}%，${heavyRain ? '记得带伞，最好穿防水鞋' : '记得带伞'}。`;
+      } else {
+        rainGearVoice = heavyRain
+          ? '可能有雨，记得带伞，最好穿防水鞋。'
+          : '可能有雨，记得带伞。';
+      }
+    } else {
+      rainGearShort = '不用带伞';
+      rainGearVoice = precipitation != null
+        ? `降水概率 ${Math.round(precipitation)}%，不用带伞。`
+        : '目前看不用带伞。';
+    }
+
+    const displayParts = [];
+    if (clothingShort) {
+      displayParts.push(`穿衣：${clothingShort}${extraShort ? `（${extraShort}）` : ''}`);
+    }
+    if (rainGearShort) displayParts.push(`雨具：${rainGearShort}`);
+    if (!displayParts.length) return null;
+
+    const clothingVoice = feelSource && clothingSentence
+      ? `${feelSource}，${clothingSentence}。`
+      : '';
 
     return {
-      rain: info.rain || dailyInfo.rain || (precipitation != null && precipitation >= 50),
-      snow: info.snow || dailyInfo.snow,
-      max: daily.max,
-      min: daily.min
+      min: dailyMin,
+      max: dailyMax,
+      precipitation,
+      clothingVoice,
+      extraVoice,
+      rainGearVoice,
+      display: displayParts.join(' · ')
     };
   }
 
@@ -682,13 +849,14 @@
       parts.push('出门清单已经全部确认。');
     }
 
-    const tip = getWeatherTip();
-    if (tip) {
-      if (tip.min != null && tip.max != null) {
-        parts.push(`今天最低 ${Math.round(tip.min)} 度，最高 ${Math.round(tip.max)} 度。`);
+    const advice = getWeatherAdvice({ freshOnly: true });
+    if (advice) {
+      if (advice.min != null && advice.max != null) {
+        parts.push(`今天最低 ${Math.round(advice.min)} 度，最高 ${Math.round(advice.max)} 度。`);
       }
-      if (tip.snow) parts.push('今天有雪，注意防滑。');
-      else if (tip.rain) parts.push('今天有雨，记得带伞。');
+      if (advice.clothingVoice) parts.push(advice.clothingVoice);
+      if (advice.extraVoice) parts.push(advice.extraVoice);
+      if (advice.rainGearVoice) parts.push(advice.rainGearVoice);
     }
 
     const note = settings.note.trim();
@@ -773,6 +941,7 @@
 
   function scheduleAutoSpeak() {
     if (!started || settingsOpen || !settings.autoSpeakEnabled) return;
+    if (!isWithinAutoSpeakWindow()) return;
     const now = Date.now();
     if (now - lastAutoSpeakAt < settings.autoSpeakCooldownMin * 60 * 1000) return;
     if (speaking) return;
@@ -781,6 +950,7 @@
     autoSpeakTimer = setTimeout(() => {
       autoSpeakTimer = 0;
       if (!started || settingsOpen || !settings.autoSpeakEnabled) return;
+      if (!isWithinAutoSpeakWindow()) return;
       if (Date.now() - lastAutoSpeakAt < settings.autoSpeakCooldownMin * 60 * 1000) return;
       if (speaking) return;
       if (!speechUnlocked) {
@@ -905,7 +1075,15 @@
     if (!els.hintText) return;
     let base;
     switch (cameraStatus) {
-      case 'active': base = '摄像头感应中 · 靠近自动亮屏并提醒'; break;
+      case 'active':
+        if (!settings.autoSpeakEnabled) {
+          base = '摄像头感应中 · 靠近自动亮屏（自动朗读已关闭）';
+        } else if (settings.autoSpeakWindowEnabled && !isWithinAutoSpeakWindow()) {
+          base = '摄像头感应中 · 靠近自动亮屏（当前不在提醒时段）';
+        } else {
+          base = '摄像头感应中 · 靠近自动亮屏并提醒';
+        }
+        break;
       case 'starting': base = '摄像头正在启动…'; break;
       case 'disabled': base = '人体感应已关闭 · 轻触屏幕唤醒'; break;
       case 'denied': base = '摄像头未授权 · 请在设置里检查'; break;
@@ -956,6 +1134,12 @@
     if (cameraStatus === 'denied' || cameraStatus === 'error' || cameraStatus === 'unsupported') {
       els.autoReminderTitle.textContent = '出门提醒';
       els.autoReminderSub.textContent = '自动朗读已开启，但摄像头不可用';
+      return;
+    }
+
+    if (settings.autoSpeakWindowEnabled && !isWithinAutoSpeakWindow()) {
+      els.autoReminderTitle.textContent = '出门提醒';
+      els.autoReminderSub.textContent = '当前不在提醒时段，靠近只亮屏不朗读';
       return;
     }
 
@@ -1090,7 +1274,7 @@
       cameraStartTimer = 0;
       stopCamera();
       setCameraStatus('error');
-      showToast('摄像头启动超时。请点“重新启动摄像头”，并在系统询问时允许使用摄像头。', 8000);
+      showToast('摄像头启动超时。请点“重新启动摄像头”；如果系统询问请点允许，若没有弹窗请检查主屏幕 App 的相机权限。', 8000);
     }, 10000);
 
     let stream = null;
@@ -1129,9 +1313,47 @@
 
     cameraStream = stream;
     els.camera.srcObject = stream;
+    try {
+      els.camera.load();
+    } catch (err) { /* ignore */ }
 
     try {
-      await els.camera.play();
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        let timer = 0;
+
+        const finish = (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          els.camera.removeEventListener('playing', onPlaying);
+          els.camera.removeEventListener('error', onError);
+          if (err) reject(err);
+          else resolve();
+        };
+        const onPlaying = () => finish();
+        const onError = () => finish(new Error('视频播放失败'));
+
+        els.camera.addEventListener('playing', onPlaying);
+        els.camera.addEventListener('error', onError);
+        timer = setTimeout(
+          () => finish(new Error('摄像头画面没有开始播放')),
+          CAMERA_PLAY_TIMEOUT_MS
+        );
+
+        let playPromise;
+        try {
+          playPromise = els.camera.play();
+        } catch (err) {
+          finish(err);
+          return;
+        }
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise.then(() => finish(), (err) => finish(err));
+        } else {
+          finish();
+        }
+      });
     } catch (err) {
       if (session !== cameraSession) return;
       stopCamera();
@@ -1336,6 +1558,13 @@
 
     if (!started) return;
 
+    const minuteKey = Math.floor(Date.now() / 60000);
+    if (minuteKey !== lastAutoReminderMinute) {
+      lastAutoReminderMinute = minuteKey;
+      updateHint();
+      updateAutoReminderUI();
+    }
+
     if (!sleeping && !settingsOpen && !speaking && settings.sleepEnabled) {
       if (Date.now() - lastActivityAt > settings.sleepAfterSec * 1000) {
         sleepScreen();
@@ -1373,6 +1602,14 @@
     els.noteInput.value = settings.note;
 
     els.autoSpeakInput.checked = settings.autoSpeakEnabled;
+    els.autoSpeakWindowEnabledInput.checked = settings.autoSpeakWindowEnabled;
+    els.window1EnabledInput.checked = settings.windows[0].enabled;
+    els.window1StartInput.value = settings.windows[0].start;
+    els.window1EndInput.value = settings.windows[0].end;
+    els.window2EnabledInput.checked = settings.windows[1].enabled;
+    els.window2StartInput.value = settings.windows[1].start;
+    els.window2EndInput.value = settings.windows[1].end;
+    els.weekdaysOnlyInput.checked = settings.weekdaysOnly;
     els.cooldownInput.value = String(settings.autoSpeakCooldownMin);
 
     refreshVoices();
@@ -1399,6 +1636,21 @@
     settings.autoResetDaily = els.autoResetInput.checked;
 
     settings.autoSpeakEnabled = els.autoSpeakInput.checked;
+    settings.autoSpeakWindowEnabled = els.autoSpeakWindowEnabledInput.checked;
+    settings.weekdaysOnly = els.weekdaysOnlyInput.checked;
+    const previousWindows = settings.windows;
+    settings.windows = [
+      {
+        enabled: els.window1EnabledInput.checked,
+        start: normalizeClockText(els.window1StartInput.value, previousWindows[0].start),
+        end: normalizeClockText(els.window1EndInput.value, previousWindows[0].end)
+      },
+      {
+        enabled: els.window2EnabledInput.checked,
+        start: normalizeClockText(els.window2StartInput.value, previousWindows[1].start),
+        end: normalizeClockText(els.window2EndInput.value, previousWindows[1].end)
+      }
+    ];
     settings.autoSpeakCooldownMin = clampNumber(
       els.cooldownInput.value,
       1,
@@ -1412,6 +1664,17 @@
 
     els.sleepAfterInput.value = String(settings.sleepAfterSec);
     els.cooldownInput.value = String(settings.autoSpeakCooldownMin);
+    els.window1StartInput.value = settings.windows[0].start;
+    els.window1EndInput.value = settings.windows[0].end;
+    els.window2StartInput.value = settings.windows[1].start;
+    els.window2EndInput.value = settings.windows[1].end;
+  }
+
+  function saveAutoReminderForm() {
+    syncFormToSettings();
+    saveSettings();
+    updateHint();
+    updateAutoReminderUI();
   }
 
   function applyCameraSetting() {
@@ -1740,15 +2003,16 @@
       saveSettings();
       renderNote();
     });
-    els.autoSpeakInput.addEventListener('change', () => {
-      syncFormToSettings();
-      saveSettings();
-      updateAutoReminderUI();
-    });
-    els.cooldownInput.addEventListener('change', () => {
-      syncFormToSettings();
-      saveSettings();
-    });
+    els.autoSpeakInput.addEventListener('change', saveAutoReminderForm);
+    els.autoSpeakWindowEnabledInput.addEventListener('change', saveAutoReminderForm);
+    els.weekdaysOnlyInput.addEventListener('change', saveAutoReminderForm);
+    els.window1EnabledInput.addEventListener('change', saveAutoReminderForm);
+    els.window1StartInput.addEventListener('change', saveAutoReminderForm);
+    els.window1EndInput.addEventListener('change', saveAutoReminderForm);
+    els.window2EnabledInput.addEventListener('change', saveAutoReminderForm);
+    els.window2StartInput.addEventListener('change', saveAutoReminderForm);
+    els.window2EndInput.addEventListener('change', saveAutoReminderForm);
+    els.cooldownInput.addEventListener('change', saveAutoReminderForm);
     els.voiceSelect.addEventListener('change', () => {
       syncFormToSettings();
       saveSettings();

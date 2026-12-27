@@ -273,6 +273,11 @@ input[type="range"] {
   white-space: nowrap;
 }
 
+.weather-meta .weather-advice-item {
+  color: #ffd79b;
+  font-weight: 550;
+}
+
 .link-btn {
   align-self: flex-start;
   min-height: 36px;
@@ -725,6 +730,42 @@ body.sleeping #app {
   font-size: 0.92rem;
   line-height: 1.4;
   min-height: 30px;
+}
+
+.switch-row.compact {
+  min-height: 24px;
+  font-size: 0.86rem;
+}
+
+.time-window {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.time-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-pair input[type="time"] {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-dash {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 .small {
