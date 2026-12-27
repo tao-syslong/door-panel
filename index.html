@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#05070b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="门口面板">
+  <meta name="format-detection" content="telephone=no">
+  <title>门口面板</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/icon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <main class="screen">
+      <header class="topbar">
+        <div class="date" id="dateText">—</div>
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="打开设置">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path fill="currentColor" d="M19.14 12.94a8 8 0 0 0 .05-.94 8 8 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.3 7.3 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.54-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a8 8 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.42.34.68.22l2.39-.96c.5.4 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.23 1.13-.54 1.63-.94l2.39.96c.26.12.54.02.68-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/>
+          </svg>
+        </button>
+      </header>
+
+      <section class="clock-wrap" aria-label="当前时间">
+        <div class="clock" id="clockText">--:--</div>
+      </section>
+
+      <section class="card weather-card" id="weatherCard" aria-live="polite">
+        <div class="weather-body">
+          <div class="weather-top">
+            <span class="weather-icon" id="weatherIcon" aria-hidden="true">☁️</span>
+            <span class="weather-temp" id="weatherTemp">--°</span>
+            <div class="weather-copy">
+              <span class="weather-desc" id="weatherDesc">正在获取天气…</span>
+              <span class="weather-place" id="weatherPlace"></span>
+            </div>
+          </div>
+          <div class="weather-meta" id="weatherMeta"></div>
+          <button class="link-btn" id="weatherSetupBtn" type="button" hidden>选择城市</button>
+        </div>
+      </section>
+
+      <section class="card list-card">
+        <div class="card-head">
+          <h2>出门清单</h2>
+          <span class="check-count" id="checkSummary"></span>
+        </div>
+        <div class="checklist" id="checklist"></div>
+        <div class="note" id="noteText" hidden></div>
+      </section>
+
+      <section class="actions">
+        <button class="depart-btn" id="departBtn" type="button" aria-label="朗读出门提醒">
+          <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+            <path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.06A4.5 4.5 0 0 0 16.5 12ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54Z"/>
+          </svg>
+          <span class="depart-text">
+            <span class="depart-title">出门提醒</span>
+            <span class="depart-sub">轻触朗读未勾选事项</span>
+          </span>
+        </button>
+        <p class="hint" id="hintText">轻触屏幕唤醒；摄像头感应开启后会自动亮屏。</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="sleepOverlay" class="sleep-overlay" aria-hidden="true"></div>
+
+  <div id="onboarding" class="onboarding" hidden>
+    <div class="onboarding-card">
+      <div class="eyebrow">DOOR PANEL</div>
+      <h1>让闲着的 iPhone<br>替你守着门口</h1>
+      <p class="onboarding-lead">时钟、天气、出门清单，以及有人靠近时的自动亮屏。</p>
+      <ul class="onboarding-list">
+        <li>前置摄像头会常开，用于感应有人靠近；状态栏会出现绿点。</li>
+        <li>“息屏”是黑屏，不是真正关闭屏幕；面板必须保持在前台。</li>
+        <li>首次需要允许摄像头；天气需要联网，定位可选。</li>
+        <li>自动朗读前需要触摸一次屏幕；侧边静音拨片请保持在“响铃”位置。</li>
+      </ul>
+      <button id="startBtn" class="btn-primary" type="button">启动面板</button>
+      <p class="tiny">建议先打开“引导式访问”，再把手机插电放在门口。</p>
+    </div>
+  </div>
+
+  <div id="settingsSheet" class="sheet" hidden>
+    <div class="sheet-backdrop" id="settingsBackdrop"></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <header class="sheet-head">
+        <h2 id="settingsTitle">设置</h2>
+        <button class="sheet-done" id="closeSettingsBtn" type="button">完成</button>
+      </header>
+      <div class="sheet-body" id="settingsBody">
+
+        <section class="setting-group">
+          <h3>天气位置</h3>
+          <div class="search-row">
+            <input id="cityInput" type="search" placeholder="输入城市，如 上海" autocomplete="off" enterkeyhint="search">
+            <button id="citySearchBtn" class="btn-secondary" type="button">搜索</button>
+          </div>
+          <div id="cityResults" class="city-results"></div>
+          <button id="useGeoBtn" class="btn-ghost" type="button">使用当前位置</button>
+          <p id="locationText" class="small muted"></p>
+        </section>
+
+        <section class="setting-group">
+          <h3>感应与息屏</h3>
+          <label class="switch-row"><input type="checkbox" id="cameraEnabledInput"> <span>前置摄像头人体感应</span></label>
+          <p class="small muted">摄像头会一直工作（状态栏有绿点），没人时用黑屏模拟息屏；点击屏幕也能唤醒。</p>
+          <label class="field">感应灵敏度
+            <select id="sensitivitySelect">
+              <option value="high">高（更容易唤醒）</option>
+              <option value="normal">标准</option>
+              <option value="low">低（更少误触发）</option>
+            </select>
+          </label>
+          <label class="switch-row"><input type="checkbox" id="sleepEnabledInput"> <span>无人时自动黑屏</span></label>
+          <label class="field">没人后多少秒黑屏
+            <input id="sleepAfterInput" type="number" min="15" max="900" step="5" inputmode="numeric">
+          </label>
+          <label class="switch-row"><input type="checkbox" id="autoResetInput"> <span>每天零点清空清单勾选</span></label>
+        </section>
+
+        <section class="setting-group">
+          <h3>出门提醒</h3>
+          <label class="field">出门清单（每行一项）
+            <textarea id="checklistInput" rows="6" placeholder="手机&#10;钥匙&#10;钱包"></textarea>
+          </label>
+          <label class="field">附加注意（会一起朗读，可留空）
+            <input id="noteInput" type="text" placeholder="例如：今天带快递码 / 下午有会">
+          </label>
+          <label class="switch-row"><input type="checkbox" id="autoSpeakInput"> <span>出门时段检测到人时自动朗读</span></label>
+          <p class="small muted">只靠这台手机无法判断“真的出门”，这里用“时段 + 有人靠近”作为近似触发。误触发可以关掉这个开关。</p>
+          <div class="window">
+            <label class="switch-row compact"><input type="checkbox" id="window1Enabled"><span>时段 1</span></label>
+            <div class="time-pair">
+              <input type="time" id="window1Start">
+              <span class="dash">–</span>
+              <input type="time" id="window1End">
+            </div>
+          </div>
+          <div class="window">
+            <label class="switch-row compact"><input type="checkbox" id="window2Enabled"><span>时段 2</span></label>
+            <div class="time-pair">
+              <input type="time" id="window2Start">
+              <span class="dash">–</span>
+              <input type="time" id="window2End">
+            </div>
+          </div>
+          <label class="switch-row"><input type="checkbox" id="weekdaysOnlyInput"> <span>仅周一至周五</span></label>
+          <label class="field">自动提醒冷却时间（分钟）
+            <input id="cooldownInput" type="number" min="1" max="240" step="1" inputmode="numeric">
+          </label>
+        </section>
+
+        <section class="setting-group">
+          <h3>语音</h3>
+          <label class="field">中文嗓音
+            <select id="voiceSelect"></select>
+          </label>
+          <label class="field">语速
+            <select id="voiceRateSelect">
+              <option value="0.8">慢</option>
+              <option value="0.9">稍慢</option>
+              <option value="0.95">偏慢</option>
+              <option value="1">标准</option>
+              <option value="1.1">稍快</option>
+              <option value="1.2">快</option>
+            </select>
+          </label>
+          <label class="field">音量（相对系统音量）
+            <input id="voiceVolumeInput" type="range" min="0.2" max="1" step="0.05">
+          </label>
+          <button id="testVoiceBtn" class="btn-secondary" type="button">测试朗读</button>
+          <p class="small muted">iOS 需要一次触摸才能启用自动朗读；侧边静音拨片请保持在“响铃”位置，并把系统音量调高。</p>
+        </section>
+
+        <section class="setting-group">
+          <h3>运行状态</h3>
+          <p id="cameraStatusText" class="small muted">摄像头：未知</p>
+          <div class="button-row">
+            <button id="restartCameraBtn" class="btn-ghost" type="button">重新启动摄像头</button>
+            <button id="resetChecksBtn" class="btn-ghost" type="button">清空勾选</button>
+            <button id="sleepNowBtn" class="btn-ghost" type="button">立即黑屏</button>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <button id="resetSettingsBtn" class="btn-danger" type="button">恢复默认设置</button>
+        </section>
+
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <video id="camera" playsinline muted aria-hidden="true"></video>
+  <canvas id="motionCanvas" width="64" height="48" aria-hidden="true"></canvas>
+
+  <script src="./app.js"></script>
+</body>
+</html>
