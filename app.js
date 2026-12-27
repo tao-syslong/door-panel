@@ -68,6 +68,10 @@
     hintText: $('hintText'),
     sleepOverlay: $('sleepOverlay'),
     onboarding: $('onboarding'),
+    onboardingTitle: $('onboardingTitle'),
+    onboardingLead: $('onboardingLead'),
+    onboardingList: $('onboardingList'),
+    onboardingTiny: $('onboardingTiny'),
     startBtn: $('startBtn'),
     settingsSheet: $('settingsSheet'),
     settingsBackdrop: $('settingsBackdrop'),
@@ -287,6 +291,12 @@
 
   function localDateKey(date = new Date()) {
     return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  }
+
+  function isStandalonePwa() {
+    return window.navigator.standalone === true ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(display-mode: standalone)').matches);
   }
 
   function formatShortTime(timestamp) {
@@ -970,7 +980,11 @@
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       cameraBlocked = true;
       setCameraStatus('denied');
-      message = '摄像头权限被拒绝。请到 Safari 的网站设置里允许摄像头，或到“设置→Safari→高级→网站数据”删除本站点后重开。';
+      if (isStandalonePwa()) {
+        message = '摄像头权限被拒绝。主屏幕 App 的权限和 Safari 是分开的：请到 iPhone“设置”里找到这个主屏幕 App，打开“相机”；找不到条目时，先删除主屏幕图标再重新添加，然后启动并允许摄像头。';
+      } else {
+        message = '摄像头权限被拒绝。请到 Safari 的网站设置里允许摄像头，或到“设置→Safari→高级→网站数据”删除本站点后重开。';
+      }
     } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
       setCameraStatus('error');
       message = '没有找到可用的摄像头。';
@@ -1786,6 +1800,15 @@
     });
   }
 
+  function configureStartGate() {
+    if (!settings.onboarded) return;
+    els.onboardingTitle.textContent = '轻触启动面板';
+    els.onboardingLead.textContent = 'iOS 主屏幕 App 需要一次触摸才能启动摄像头并解锁语音。它的摄像头权限和 Safari 分开；启动时请在弹窗里点“允许”。';
+    els.onboardingList.hidden = true;
+    els.startBtn.textContent = '启动摄像头和语音';
+    els.onboardingTiny.textContent = '启动后会自动运行；之后有人靠近会自动亮屏并朗读，不需要再点。';
+  }
+
   function boot() {
     bindEvents();
 
@@ -1799,10 +1822,15 @@
     setCameraStatus(settings.cameraEnabled ? 'idle' : 'disabled');
     updateHint();
 
-    if (settings.onboarded) {
+    // A home-screen web app on iOS requires a user gesture before it may
+    // request the camera, and its camera permission is separate from Safari's.
+    // Do not auto-start the camera in standalone mode; show a launch gate so
+    // the request happens inside a real tap.
+    if (settings.onboarded && !isStandalonePwa()) {
       els.onboarding.hidden = true;
       init({ fromGesture: false });
     } else {
+      if (settings.onboarded) configureStartGate();
       els.onboarding.hidden = false;
     }
 
